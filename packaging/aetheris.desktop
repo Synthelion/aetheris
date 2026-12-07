@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Aetheris
+GenericName=Voxel Engine & Sandbox
+Comment=64-bit Rust + Vulkan 1.3 Voxel Engine
+Exec=aetheris --menu
+Icon=aetheris
+Terminal=false
+Type=Application
+Categories=Game;3DGraphics;
+Keywords=voxel;minecraft;vulkan;sandbox;engine;
+StartupWMClass=aetheris

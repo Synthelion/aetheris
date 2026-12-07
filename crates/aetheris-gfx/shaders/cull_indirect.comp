@@ -1,0 +1,123 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct MeshInstanceGpu {
+    vec4 origin_scale;
+    vec4 aabb_min_rel;
+    vec4 aabb_max_rel;
+    uvec4 draw_meta;
+};
+
+struct VkDrawIndexedIndirectCommand {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+layout(std140, set = 0, binding = 0) uniform CullUBO {
+    vec4 frustum_planes[6];
+    mat4 prev_view_proj;
+    vec4 camera_delta_near;
+    uvec4 hiz_params; // hiz_width, hiz_height, hiz_mip_count, enable_hiz
+    uvec4 counts;     // instance_count, 0, 0, 0
+} ubo;
+
+layout(std430, set = 0, binding = 1) readonly buffer InstanceBuffer {
+    MeshInstanceGpu instances[];
+} inst_buf;
+
+layout(set = 0, binding = 2) uniform sampler2D u_hiz_pyramid;
+
+layout(std430, set = 0, binding = 3) writeonly buffer IndirectCmdBuffer {
+    VkDrawIndexedIndirectCommand cmds[];
+} indirect_cmds;
+
+layout(std430, set = 0, binding = 4) buffer IndirectCountBuffer {
+    uint draw_count;
+} indirect_count;
+
+void main() {
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= ubo.counts.x) {
+        return;
+    }
+
+    MeshInstanceGpu inst = inst_buf.instances[idx];
+    if (inst.draw_meta.w == 0u) {
+        return;
+    }
+
+    vec3 bmin = inst.aabb_min_rel.xyz;
+    vec3 bmax = inst.aabb_max_rel.xyz;
+
+    // Frustum culling against 6 normalized planes (dot(p, n) + d >= 0 is inside).
+    for (int i = 0; i < 6; ++i) {
+        vec4 p = ubo.frustum_planes[i];
+        vec3 n = p.xyz;
+        vec3 pv = mix(bmin, bmax, greaterThan(n, vec3(0.0)));
+        if (dot(n, pv) + p.w < 0.0) {
+            return;
+        }
+    }
+
+    // Reverse-Z Hi-Z occlusion culling against previous frame's depth pyramid.
+    // Skip Hi-Z for LOD4..LOD5 coarse horizon shells (aabb_min_rel.w >= 3.5) to prevent
+    // 1-frame disocclusion flicker during fast flight or rapid camera sweeps.
+    if (ubo.hiz_params.w != 0u && inst.aabb_min_rel.w < 3.5) {
+        vec3 prev_bmin = bmin + ubo.camera_delta_near.xyz;
+        vec3 prev_bmax = bmax + ubo.camera_delta_near.xyz;
+
+        bool skip_hiz = false;
+        vec2 min_uv = vec2(1.0);
+        vec2 max_uv = vec2(0.0);
+        float max_z = 0.0;
+
+        for (int c = 0; c < 8; ++c) {
+            vec3 corner = vec3(
+                (c & 1) != 0 ? prev_bmax.x : prev_bmin.x,
+                (c & 2) != 0 ? prev_bmax.y : prev_bmin.y,
+                (c & 4) != 0 ? prev_bmax.z : prev_bmin.z
+            );
+            vec4 clip = ubo.prev_view_proj * vec4(corner, 1.0);
+            if (clip.w <= ubo.camera_delta_near.w) {
+                skip_hiz = true;
+                break;
+            }
+            vec3 ndc = clip.xyz / clip.w;
+            vec2 uv = ndc.xy * 0.5 + 0.5;
+            min_uv = min(min_uv, uv);
+            max_uv = max(max_uv, uv);
+            max_z = max(max_z, ndc.z);
+        }
+
+        if (!skip_hiz && max_uv.x > 0.0 && min_uv.x < 1.0 && max_uv.y > 0.0 && min_uv.y < 1.0) {
+            min_uv = clamp(min_uv, vec2(0.0), vec2(1.0));
+            max_uv = clamp(max_uv, vec2(0.0), vec2(1.0));
+            max_z = clamp(max_z, 0.0, 1.0);
+
+            vec2 rect_px = (max_uv - min_uv) * vec2(ubo.hiz_params.xy);
+            float max_dim = max(max(rect_px.x, rect_px.y), 1.0);
+            float mip = clamp(ceil(log2(max_dim)), 0.0, float(max(ubo.hiz_params.z, 1u) - 1u));
+
+            float h00 = textureLod(u_hiz_pyramid, vec2(min_uv.x, min_uv.y), mip).r;
+            float h10 = textureLod(u_hiz_pyramid, vec2(max_uv.x, min_uv.y), mip).r;
+            float h01 = textureLod(u_hiz_pyramid, vec2(min_uv.x, max_uv.y), mip).r;
+            float h11 = textureLod(u_hiz_pyramid, vec2(max_uv.x, max_uv.y), mip).r;
+            float min_hiz = min(min(h00, h10), min(h01, h11));
+
+            if (max_z < min_hiz - 0.0002) {
+                return;
+            }
+        }
+    }
+
+    uint slot = atomicAdd(indirect_count.draw_count, 1u);
+    indirect_cmds.cmds[slot].indexCount = inst.draw_meta.x;
+    indirect_cmds.cmds[slot].instanceCount = 1u;
+    indirect_cmds.cmds[slot].firstIndex = inst.draw_meta.y;
+    indirect_cmds.cmds[slot].vertexOffset = int(inst.draw_meta.z);
+    indirect_cmds.cmds[slot].firstInstance = idx;
+}

@@ -1,0 +1,14 @@
+[package]
+name = "aetheris-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Core 64-bit coordinates, camera, materials, quality presets, and memory budgets for Aetheris"
+
+[dependencies]
+glam.workspace = true
+bytemuck.workspace = true
+serde.workspace = true
+ahash.workspace = true

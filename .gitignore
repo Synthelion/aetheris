@@ -1,0 +1,19 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+.cargo/config.toml
+
+# Generated worlds, screenshots, metrics, and Minecraft archives
+/output/
+/worlds/
+*.aeth
+*.aethdelta
+*.mca
+*.litematic
+*.schem
+*.nbt
+
+# OS and editor artifacts
+.DS_Store
+*.swp
+*.swo

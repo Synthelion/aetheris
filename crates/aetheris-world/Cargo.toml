@@ -1,0 +1,17 @@
+[package]
+name = "aetheris-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Sparse 32^3 voxel bricks, octree Mega-LOD, .aeth streaming archives, and Minecraft importers"
+
+[dependencies]
+aetheris-core = { path = "../aetheris-core" }
+glam.workspace = true
+ahash.workspace = true
+lz4_flex.workspace = true
+flate2.workspace = true
+rayon.workspace = true
+serde.workspace = true

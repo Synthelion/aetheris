@@ -1,0 +1,57 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D u_src_depth;
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D u_dst_hiz;
+
+layout(push_constant) uniform HiZPush {
+    uvec4 dst_src_size; // dst_w, dst_h, src_w, src_h
+    uvec4 mode;         // mode.x == 0: depth->mip0, mode.x == 1: mip->mip+1
+} push;
+
+void main() {
+    uint dst_w = push.dst_src_size.x;
+    uint dst_h = push.dst_src_size.y;
+    uint src_w = push.dst_src_size.z;
+    uint src_h = push.dst_src_size.w;
+
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (uint(gid.x) >= dst_w || uint(gid.y) >= dst_h || src_w == 0u || src_h == 0u) {
+        return;
+    }
+
+    float d_min;
+
+    if (push.mode.x == 0u) {
+        // Conservative coverage mapping from depth buffer to mip 0 (supports arbitrary non-pow2 ratios).
+        int sx0 = int((uint(gid.x) * src_w) / dst_w);
+        int sy0 = int((uint(gid.y) * src_h) / dst_h);
+        int sx1 = int(((uint(gid.x) + 1u) * src_w + dst_w - 1u) / dst_w);
+        int sy1 = int(((uint(gid.y) + 1u) * src_h + dst_h - 1u) / dst_h);
+
+        sx0 = clamp(sx0, 0, int(src_w) - 1);
+        sy0 = clamp(sy0, 0, int(src_h) - 1);
+        sx1 = clamp(sx1, sx0 + 1, int(src_w));
+        sy1 = clamp(sy1, sy0 + 1, int(src_h));
+
+        d_min = texelFetch(u_src_depth, ivec2(sx0, sy0), 0).r;
+        for (int sy = sy0; sy < sy1; ++sy) {
+            for (int sx = sx0; sx < sx1; ++sx) {
+                float d = texelFetch(u_src_depth, ivec2(sx, sy), 0).r;
+                d_min = min(d_min, d);
+            }
+        }
+    } else {
+        // Mip -> Mip+1: 2x2 conservative Reverse-Z min downsample via single-mip ImageView.
+        ivec2 base = gid * 2;
+        ivec2 max_src = ivec2(int(src_w) - 1, int(src_h) - 1);
+        float d00 = texelFetch(u_src_depth, clamp(base + ivec2(0, 0), ivec2(0), max_src), 0).r;
+        float d10 = texelFetch(u_src_depth, clamp(base + ivec2(1, 0), ivec2(0), max_src), 0).r;
+        float d01 = texelFetch(u_src_depth, clamp(base + ivec2(0, 1), ivec2(0), max_src), 0).r;
+        float d11 = texelFetch(u_src_depth, clamp(base + ivec2(1, 1), ivec2(0), max_src), 0).r;
+        d_min = min(min(d00, d10), min(d01, d11));
+    }
+
+    imageStore(u_dst_hiz, gid, vec4(d_min, 0.0, 0.0, 0.0));
+}

@@ -1,0 +1,90 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform PostUBO {
+    vec4 screen_params; // width, height, bloom_strength, manual_exposure
+    uvec4 flags;        // enable_taa, enable_bloom, enable_auto_exposure, frame_index
+} post;
+
+layout(set = 0, binding = 1) uniform sampler2D u_hdr_src;
+
+layout(std430, set = 0, binding = 2) buffer ExposureBuf {
+    float adapted_exposure;
+    float avg_luma;
+    uint histogram[256];
+} exp_buf;
+
+shared uint bins[256];
+
+const float MIN_LOG_LUMA = -6.0;
+const float MAX_LOG_LUMA = 8.0;
+const float LOG_RANGE = 14.0;
+const uint SAMPLE_GRID_DIM = 48u; // 16 * 3
+const uint TOTAL_SAMPLES = 2304u; // 48 * 48
+
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    bins[tid] = 0u;
+    barrier();
+
+    uint tx = gl_LocalInvocationID.x;
+    uint ty = gl_LocalInvocationID.y;
+
+    for (uint sy = 0u; sy < 3u; ++sy) {
+        for (uint sx = 0u; sx < 3u; ++sx) {
+            vec2 sample_pos = vec2(float(tx * 3u + sx), float(ty * 3u + sy));
+            vec2 uv = (sample_pos + 0.5) / float(SAMPLE_GRID_DIM);
+            vec3 hdr = max(textureLod(u_hdr_src, uv, 0.0).rgb, vec3(0.0));
+            float luma = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+            float log_luma = clamp(log2(max(luma, 1e-5)), MIN_LOG_LUMA, MAX_LOG_LUMA);
+            float norm = (log_luma - MIN_LOG_LUMA) / LOG_RANGE;
+            uint bin = clamp(uint(norm * 255.0 + 0.5), 0u, 255u);
+            // Weight ground/horizon-below pixels higher so bright sunlit clouds don't crush landscape shadows
+            uint w = (uv.y > 0.34) ? 3u : 1u;
+            atomicAdd(bins[bin], w);
+        }
+    }
+
+    memoryBarrierShared();
+    barrier();
+
+    exp_buf.histogram[tid] = bins[tid];
+
+    if (tid == 0u) {
+        uint total_weight = 0u;
+        for (uint i = 0u; i < 256u; ++i) {
+            total_weight += bins[i];
+        }
+        uint low_cut = uint(float(total_weight) * 0.14);
+        uint high_cut = uint(float(total_weight) * 0.86);
+        uint cum = 0u;
+        uint kept_count = 0u;
+        float weighted_log_sum = 0.0;
+
+        for (uint i = 0u; i < 256u; ++i) {
+            uint c = bins[i];
+            uint start = max(cum, low_cut);
+            uint end = min(cum + c, high_cut);
+            if (end > start) {
+                uint kept = end - start;
+                float bin_log_luma = mix(MIN_LOG_LUMA, MAX_LOG_LUMA, float(i) / 255.0);
+                weighted_log_sum += bin_log_luma * float(kept);
+                kept_count += kept;
+            }
+            cum += c;
+        }
+
+        float avg_log_luma = (kept_count > 0u) ? (weighted_log_sum / float(kept_count)) : MIN_LOG_LUMA;
+        float avg_luma = exp2(avg_log_luma);
+        float target_exposure = clamp(0.215 / max(avg_luma, 0.030), 0.16, 1.50);
+
+        float prev_exposure = exp_buf.adapted_exposure;
+        float adapted = (post.flags.w == 0u || !(prev_exposure > 0.0))
+            ? target_exposure
+            : mix(prev_exposure, target_exposure, 0.08);
+
+        exp_buf.adapted_exposure = adapted;
+        exp_buf.avg_luma = avg_luma;
+    }
+}

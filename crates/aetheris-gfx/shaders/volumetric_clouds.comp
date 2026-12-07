@@ -1,0 +1,516 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "atmosphere_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform RenderFrameUBO {
+    mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 unjittered_view_proj;
+    mat4 prev_unjittered_view_proj;
+    vec4 sun_dir_intensity;
+    vec4 cam_world_pos_alt;   // xyz = world pos, w = cam_altitude_km
+    vec4 camera_delta_near;   // xyz = cur_cam - prev_cam, w = z_near
+    vec4 screen_time_jitter;  // width, height, time_sec, frame_index_f32
+    vec4 jitter_and_aerial;   // jitter_ndc_x, jitter_ndc_y, prev_jitter_x, prev_jitter_y
+    uvec4 quality_flags;      // shadow_pcf_taps, enable_gtao, enable_voxel_gi, water_ssr_steps
+    vec4 cloud_layer_params;  // layer1_min_y, layer1_max_y, layer2_y, cloud_steps_f32
+    vec4 fog_and_gi_origin;   // gi_origin_rel_x, gi_origin_rel_y, gi_origin_rel_z, gi_span_m
+    vec4 floor_sky_zenith;    // rgb = zenith color, w = floor radius r_in
+    vec4 floor_sky_horizon;   // rgb = horizon color, w = floor_sun_elev_sin
+    vec4 floor_sky_params;    // x = blend (0..1), y = floor_y_world, z = sky_y_world, w = sun_intensity_scale
+    vec4 floor_sky_center_rel;// xy = (zone_center_xz - cam_pos_xz), z = cam_pos_y, w = 0.0
+} frame;
+
+layout(set = 0, binding = 1) uniform sampler2D u_transmittance;
+layout(set = 0, binding = 2) uniform sampler2D u_sky_view;
+layout(set = 0, binding = 3) uniform sampler2D u_depth;
+layout(set = 0, binding = 4) uniform sampler2D u_prev_clouds;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D u_clouds_out;
+
+float hash13(ivec3 p) {
+    uvec3 q = uvec3(p) * uvec3(1597334673u, 3812015801u, 2798796415u);
+    uint n = (q.x ^ q.y ^ q.z) * 1597334673u;
+    return float(n) * (1.0 / 4294967295.0);
+}
+
+vec3 hash33(ivec3 p) {
+    uvec3 q = uvec3(p) * uvec3(1597334673u, 3812015801u, 2798796415u);
+    q = (q.x ^ q.y ^ q.z) * uvec3(1597334673u, 3812015801u, 2798796415u);
+    return vec3(q) * (1.0 / 4294967295.0);
+}
+
+float hash12(ivec2 p) {
+    uvec2 q = uvec2(p) * uvec2(1597334673u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334673u;
+    return float(n) * (1.0 / 4294967295.0);
+}
+
+float interleaved_gradient_noise(vec2 pixel) {
+    vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+    return fract(magic.z * fract(dot(pixel, magic.xy)));
+}
+
+float value_noise_3d(vec3 p) {
+    vec3 fp = floor(p);
+    ivec3 i = ivec3(fp);
+    vec3 f = p - fp;
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    float n000 = hash13(i + ivec3(0, 0, 0));
+    float n100 = hash13(i + ivec3(1, 0, 0));
+    float n010 = hash13(i + ivec3(0, 1, 0));
+    float n110 = hash13(i + ivec3(1, 1, 0));
+    float n001 = hash13(i + ivec3(0, 0, 1));
+    float n101 = hash13(i + ivec3(1, 0, 1));
+    float n011 = hash13(i + ivec3(0, 1, 1));
+    float n111 = hash13(i + ivec3(1, 1, 1));
+
+    float nx00 = mix(n000, n100, u.x);
+    float nx10 = mix(n010, n110, u.x);
+    float nx01 = mix(n001, n101, u.x);
+    float nx11 = mix(n011, n111, u.x);
+
+    float nxy0 = mix(nx00, nx10, u.y);
+    float nxy1 = mix(nx01, nx11, u.y);
+    return mix(nxy0, nxy1, u.z);
+}
+
+float value_noise_2d(vec2 p) {
+    vec2 fp = floor(p);
+    ivec2 i = ivec2(fp);
+    vec2 f = p - fp;
+    vec2 u = f * f * (3.0 - 2.0 * f);
+
+    float a = hash12(i);
+    float b = hash12(i + ivec2(1, 0));
+    float c = hash12(i + ivec2(0, 1));
+    float d = hash12(i + ivec2(1, 1));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm3(vec3 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 3; ++i) {
+        v += amp * value_noise_3d(p);
+        p = p * 2.03 + vec3(17.1, 31.7, 11.3);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+float fbm2(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 3; ++i) {
+        v += amp * value_noise_2d(p);
+        p = mat2(0.8, -0.6, 0.6, 0.8) * p * 2.07 + vec2(13.4, 29.1);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+// Fast 8-tap analytical billow noise (returns [0, 1], 1 = billow ridge)
+float billow_noise_3d(vec3 p) {
+    return 1.0 - abs(2.0 * value_noise_3d(p) - 1.0);
+}
+
+float remap(float val, float lo, float hi, float new_lo, float new_hi) {
+    return new_lo + (val - lo) / max(1e-5, hi - lo) * (new_hi - new_lo);
+}
+
+float sample_cloud_density(vec3 p_world, vec3 wind, float min_y, float max_y, bool high_detail) {
+    float thickness = max(1.0, max_y - min_y);
+    vec2 cam_d = p_world.xz - frame.cam_world_pos_alt.xz;
+    float curve_drop = min(dot(cam_d, cam_d) * 0.0000042, 115.0);
+    float y_curved = p_world.y + curve_drop;
+    float h = clamp((y_curved - min_y) / thickness, 0.0, 1.0);
+    if (h <= 0.01 || h >= 0.99) return 0.0;
+
+    float scale_xz = clamp(420.0 / thickness, 0.55, 1.20);
+    vec3 q = vec3(p_world.x + wind.x, y_curved, p_world.z + wind.z);
+    vec2 q_xz = q.xz * scale_xz;
+
+    // Discrete cumulus cells (~650-900 m) with generous clear-sky pockets
+    float cloud_cov = eval_cumulus_coverage_2d(q_xz, vec2(0.0));
+    if (cloud_cov <= 0.002) return 0.0;
+
+    // Tall rounded cumulus domes: flat convective base, height proportional to cluster coverage
+    float dome_top = mix(0.42, 0.98, pow(cloud_cov, 0.65));
+    float h_grad = smoothstep(0.02, 0.14, h) * smoothstep(dome_top, dome_top * 0.28, h);
+    if (h_grad <= 0.002) return 0.0;
+
+    vec3 q_3d = vec3(q_xz.x, q.y * scale_xz * 0.72, q_xz.y);
+    float base_fbm = fbm3(q_3d * 0.00175);
+    float billow_macro = billow_noise_3d(q_3d * 0.00210 + vec3(5.4, 2.1, 8.7));
+    float base_shape = remap(mix(base_fbm, billow_macro, 0.34), 0.34, 0.84, 0.0, 1.0) * h_grad;
+    base_shape = clamp(base_shape * mix(0.48, 1.42, cloud_cov), 0.0, 1.0);
+    if (base_shape <= 0.002) return 0.0;
+
+    if (!high_detail) {
+        return max(0.0, base_shape - 0.16) * 0.028;
+    }
+
+    // 3-octave billow erosion for puffy cumulus lobes.
+    float b1 = billow_noise_3d(q_3d * 0.0052);
+    float b2 = billow_noise_3d(q_3d * 0.0124 + vec3(11.3, 27.9, 5.1));
+    float b3 = billow_noise_3d(q_3d * 0.0265 + vec3(3.1, 9.7, 19.3));
+    float billow_mix = b1 * 0.50 + b2 * 0.34 + b3 * 0.16;
+
+    float eroded = remap(base_shape, (1.0 - billow_mix) * 0.68, 1.0, 0.0, 1.0);
+    return clamp(eroded, 0.0, 1.0) * 0.036;
+}
+
+float light_march_optical_depth(
+    vec3 p_world,
+    vec3 sun_dir,
+    vec3 wind,
+    float min_y,
+    float max_y,
+    float light_jit
+) {
+    float od = 0.0;
+    float step_len = 12.0;
+    vec3 pos = p_world;
+    for (int i = 0; i < 5; ++i) {
+        float adv = (i == 0) ? (step_len * (0.45 + 0.90 * light_jit)) : step_len;
+        pos += sun_dir * adv;
+        if (pos.y > max_y || pos.y < min_y) break;
+        float d = sample_cloud_density(pos, wind, min_y, max_y, i < 2);
+        od += d * step_len;
+        step_len *= 1.80;
+    }
+    return od;
+}
+
+void evaluate_cirrus(
+    vec3 rd,
+    vec3 sun_dir,
+    vec3 wind,
+    float layer2_y,
+    float scene_dist_m,
+    vec3 sun_radiance,
+    vec3 sky_zenith,
+    float night_fade,
+    out vec3 cirrus_rgb,
+    out float cirrus_trans
+) {
+    cirrus_rgb = vec3(0.0);
+    cirrus_trans = 1.0;
+
+    if (abs(rd.y) < 0.025) return;
+    float t_cirrus = (layer2_y - frame.cam_world_pos_alt.y) / rd.y;
+    if (t_cirrus <= 0.0 || t_cirrus >= min(scene_dist_m, 40000.0)) return;
+
+    vec3 p_cirrus = frame.cam_world_pos_alt.xyz + rd * t_cirrus;
+    vec2 uv_c = p_cirrus.xz * vec2(0.00018, 0.00042) + wind.xz * 0.00035;
+    float warp = fbm2(uv_c * 1.8);
+    float streak = fbm2(uv_c + vec2(warp * 0.55, -warp * 0.35));
+    float wisp = smoothstep(0.50, 0.88, streak) * smoothstep(0.025, 0.16, abs(rd.y));
+    float horiz_fade = smoothstep(40000.0, 16000.0, t_cirrus);
+    float density = wisp * horiz_fade * 0.28 * mix(0.22, 1.0, night_fade);
+
+    if (density <= 0.001) return;
+
+    float cos_t = dot(rd, sun_dir);
+    float phase = mix(hg_phase(0.68, cos_t), hg_phase(-0.20, cos_t), 0.25);
+    vec3 lum = sun_radiance * (0.45 + 2.2 * phase) + sky_zenith * 0.72;
+    cirrus_trans = exp(-density);
+    cirrus_rgb = lum * (1.0 - cirrus_trans);
+}
+
+shared vec4 s_cloud[8][8];
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 out_size = imageSize(u_clouds_out);
+    bool in_bounds = (gid.x < out_size.x && gid.y < out_size.y);
+
+    if (frame.cloud_layer_params.w < 0.5) {
+        if (in_bounds) {
+            imageStore(u_clouds_out, gid, vec4(0.0, 0.0, 0.0, 1.0));
+        }
+        return;
+    }
+
+    vec2 uv = vec2(0.0);
+    vec3 rd = vec3(0.0, 1.0, 0.0);
+    float scene_dist_m = 1e6;
+    float layer1_min_y = 0.0;
+    float layer1_max_y = 1.0;
+    float t_enter = 0.0;
+    float hit_dist_accum = 0.0;
+    float hit_weight = 0.0;
+    vec4 cur_cloud = vec4(0.0, 0.0, 0.0, 1.0);
+
+    if (in_bounds) {
+        uv = (vec2(gid) + 0.5) / vec2(out_size);
+        vec2 ndc = uv * 2.0 - 1.0;
+
+        vec4 ray_pt = frame.inv_view_proj * vec4(ndc, 0.5, 1.0);
+        rd = normalize(ray_pt.xyz / ray_pt.w);
+
+        ivec2 depth_size = textureSize(u_depth, 0);
+        ivec2 depth_px0 = clamp(ivec2(uv * vec2(depth_size)), ivec2(0), depth_size - 1);
+        ivec2 depth_px1 = min(depth_px0 + ivec2(1, 0), depth_size - 1);
+        ivec2 depth_px2 = min(depth_px0 + ivec2(0, 1), depth_size - 1);
+        ivec2 depth_px3 = min(depth_px0 + ivec2(1, 1), depth_size - 1);
+        float depth = max(
+            max(texelFetch(u_depth, depth_px0, 0).r, texelFetch(u_depth, depth_px1, 0).r),
+            max(texelFetch(u_depth, depth_px2, 0).r, texelFetch(u_depth, depth_px3, 0).r)
+        );
+
+        float zone_blend = frame.floor_sky_params.x;
+        float sky_y = frame.floor_sky_params.z;
+        float r_in = frame.floor_sky_zenith.w;
+        float sun_scale = frame.floor_sky_params.w;
+
+        if (depth > 1e-7) {
+            vec4 hit_h = frame.inv_view_proj * vec4(ndc, depth, 1.0);
+            vec3 hit_rel = hit_h.xyz / hit_h.w;
+            float hit_world_y = frame.floor_sky_center_rel.z + hit_rel.y;
+            float hit_horiz_r = length(hit_rel.xz - frame.floor_sky_center_rel.xy);
+            if (!(zone_blend > 0.5 && (hit_world_y >= sky_y - 18.0 || hit_horiz_r >= r_in - 22.0))) {
+                scene_dist_m = length(hit_rel);
+            }
+        }
+
+        layer1_min_y = mix(frame.cloud_layer_params.x, sky_y + 170.0, zone_blend);
+        layer1_max_y = mix(frame.cloud_layer_params.y, sky_y + 620.0, zone_blend);
+        float layer2_y = mix(frame.cloud_layer_params.z, sky_y + 840.0, zone_blend);
+        int steps = clamp(int(frame.cloud_layer_params.w), 1, 128);
+
+        float rel_min_y = layer1_min_y - frame.cam_world_pos_alt.y;
+        float rel_max_y = layer1_max_y - frame.cam_world_pos_alt.y;
+        float max_march = 10500.0;
+        float t_limit = min(max_march, scene_dist_m);
+
+        float t_exit = 0.0;
+        if (abs(rd.y) < 1e-5) {
+            if (0.0 >= rel_min_y && 0.0 <= rel_max_y) {
+                t_enter = 0.0;
+                t_exit = t_limit;
+            }
+        } else {
+            float t0 = rel_min_y / rd.y;
+            float t1 = rel_max_y / rd.y;
+            t_enter = max(0.0, min(t0, t1));
+            t_exit = min(t_limit, max(t0, t1));
+        }
+
+        vec3 sun_dir = normalize(frame.sun_dir_intensity.xyz);
+        float cam_alt = max(0.002, frame.cam_world_pos_alt.w);
+        float r_surf = EARTH_RADIUS_KM + cam_alt;
+
+        vec3 sun_trans = sample_transmittance(u_transmittance, r_surf, max(sun_dir.y, -0.02));
+        float sun_vis = smoothstep(-0.04, 0.06, sun_dir.y);
+        float night_fade = smoothstep(-0.08, 0.04, sun_dir.y);
+        vec3 sun_radiance = sun_trans * frame.sun_dir_intensity.w * sun_vis;
+
+        vec3 sky_zenith = texture(u_sky_view, skyview_uv_from_dir(r_surf, vec3(0.0, 1.0, 0.0), sun_dir)).rgb;
+        vec3 sky_horizon = texture(u_sky_view, skyview_uv_from_dir(r_surf, normalize(vec3(rd.x, 0.08, rd.z)), sun_dir)).rgb;
+        float day_clear = smoothstep(0.16, 0.36, sun_dir.y);
+        float hor_luma = dot(sky_horizon, vec3(0.2126, 0.7152, 0.0722));
+        sky_horizon = mix(sky_horizon, sky_horizon * vec3(0.68, 0.94, 1.32) + vec3(0.0, 0.05, 0.16) * hor_luma, 0.55 * day_clear);
+        if (zone_blend > 0.001) {
+            float day_factor = 0.85 * sun_vis + 0.15;
+            vec3 zone_zen = frame.floor_sky_zenith.rgb * day_factor;
+            vec3 zone_hor = frame.floor_sky_horizon.rgb * day_factor;
+            float horiz_luma = max(dot(frame.floor_sky_horizon.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.05);
+            vec3 zone_sun_tint = mix(vec3(1.0), frame.floor_sky_horizon.rgb / horiz_luma, 0.30);
+            sun_radiance = mix(sun_radiance, sun_radiance * zone_sun_tint * sun_scale, zone_blend * 0.45);
+            float tint_weight = zone_blend * mix(0.06, 0.22, smoothstep(0.14, 0.36, sun_dir.y));
+            sky_zenith = mix(sky_zenith, zone_zen, tint_weight);
+            sky_horizon = mix(sky_horizon, zone_hor, tint_weight);
+        }
+
+        float time = frame.screen_time_jitter.z;
+        vec3 wind = vec3(time * 0.95, 0.0, time * 0.55); // ~1.1 m/s majestic drift
+
+        vec3 cirrus_rgb;
+        float cirrus_trans;
+        evaluate_cirrus(rd, sun_dir, wind, layer2_y, scene_dist_m, sun_radiance, sky_zenith, night_fade, cirrus_rgb, cirrus_trans);
+        float t_cirrus = (abs(rd.y) >= 0.025) ? (layer2_y - frame.cam_world_pos_alt.y) / rd.y : -1.0;
+        bool cirrus_in_front = (t_cirrus > 0.0 && t_cirrus < t_enter);
+
+        vec3 accum_rgb = vec3(0.0);
+        float accum_trans = 1.0;
+
+        if (cirrus_in_front && cirrus_trans < 0.999) {
+            accum_rgb += accum_trans * cirrus_rgb;
+            accum_trans *= cirrus_trans;
+        }
+
+        if (t_exit > t_enter + 0.5 && night_fade > 0.02) {
+            float march_len = min(t_exit - t_enter, 5400.0);
+            float effective_exit = t_enter + march_len;
+            float step_base = march_len / float(steps);
+            float frame_mod = mod(frame.screen_time_jitter.w, 64.0);
+            float ign = fract(interleaved_gradient_noise(vec2(gid)) + frame_mod * 0.61803398875);
+            float light_jit = fract(interleaved_gradient_noise(vec2(gid) + vec2(37.0, 17.0)) + frame_mod * 0.7548776662);
+            float t = t_enter + ign * step_base;
+
+            float cos_t = dot(rd, sun_dir);
+            float base_phase = mix(hg_phase(0.68, cos_t), hg_phase(-0.22, cos_t), 0.34);
+            float night_cloud_atten = night_fade;
+            bool in_cloud = false;
+            int zero_streak = 0;
+
+            for (int i = 0; i < steps; ++i) {
+                if (accum_trans < 0.015 || t > effective_exit) break;
+
+                float dt_base = step_base * mix(0.75, 1.35, float(i) / float(steps));
+                vec3 p_world = frame.cam_world_pos_alt.xyz + rd * t;
+                float dist_fade = smoothstep(max_march, max_march * 0.68, t)
+                    * smoothstep(effective_exit, max(t_enter, effective_exit - 450.0), t);
+
+                if (!in_cloud) {
+                    float coarse_d = sample_cloud_density(p_world, wind, layer1_min_y, layer1_max_y, false);
+                    if (coarse_d <= 1e-4) {
+                        t += dt_base;
+                        continue;
+                    }
+                    // Step back half a coarse interval on first hit to avoid shell slicing.
+                    t = max(t_enter, t - dt_base * 0.5);
+                    in_cloud = true;
+                    zero_streak = 0;
+                    p_world = frame.cam_world_pos_alt.xyz + rd * t;
+                    dist_fade = smoothstep(max_march, max_march * 0.68, t)
+                        * smoothstep(effective_exit, max(t_enter, effective_exit - 450.0), t);
+                }
+
+                float step_dt = dt_base * 0.65;
+                float density = sample_cloud_density(p_world, wind, layer1_min_y, layer1_max_y, true) * dist_fade * night_cloud_atten;
+
+                if (density > 1e-4) {
+                    zero_streak = 0;
+                    float od_sun = light_march_optical_depth(
+                        p_world, sun_dir, wind, layer1_min_y, layer1_max_y, light_jit
+                    ) * 2.15;
+
+                    // 3-octave multi-scattering approximation.
+                    float ms_sun = 0.0;
+                    for (int oct = 0; oct < 3; ++oct) {
+                        float oct_att = pow(0.48, float(oct));
+                        float g_scale = pow(0.62, float(oct));
+                        float phase_oct = (oct == 0)
+                            ? base_phase
+                            : mix(hg_phase(0.68 * g_scale, cos_t), hg_phase(-0.22 * g_scale, cos_t), 0.34);
+                        float beer = exp(-od_sun * oct_att);
+                        float powder = 1.0 - exp(-od_sun * 2.6 * oct_att);
+                        float powder_mod = mix(1.0, 0.70 + 0.60 * powder, 0.58 * (1.0 - max(cos_t, 0.0) * 0.5));
+                        ms_sun += oct_att * beer * powder_mod * mix(0.22, 1.90 * phase_oct, 0.68);
+                    }
+
+                    float h_frac = clamp((p_world.y - layer1_min_y) / max(1.0, layer1_max_y - layer1_min_y), 0.0, 1.0);
+                    vec3 base_slate = (sky_zenith * 0.56 + sky_horizon * 0.30) * vec3(0.68, 0.82, 1.06);
+                    vec3 top_scatter = (sky_zenith * 0.72 + sky_horizon * 0.38) * vec3(0.92, 0.96, 1.04);
+                    vec3 ambient_bounce = mix(base_slate, top_scatter, h_frac) * mix(0.55, 0.88, h_frac);
+
+                    float low_sun_w = smoothstep(0.45, 0.04, sun_dir.y);
+                    vec3 sunset_under = sky_horizon * (0.28 * low_sun_w * (1.0 - h_frac * 0.70));
+                    vec3 sample_lum = sun_radiance * (ms_sun * 0.56) + ambient_bounce * mix(1.0, 1.15, low_sun_w) + sunset_under;
+                    float far_blend = smoothstep(max_march * 0.54, max_march * 0.96, t) * 0.44;
+                    sample_lum = mix(sample_lum, sky_horizon, far_blend);
+
+                    float step_trans = exp(-density * step_dt);
+                    vec3 lum_int = sample_lum * (1.0 - step_trans);
+
+                    float w = accum_trans * (1.0 - step_trans);
+                    hit_dist_accum += t * w;
+                    hit_weight += w;
+
+                    accum_rgb += accum_trans * lum_int;
+                    accum_trans *= step_trans;
+                } else {
+                    zero_streak += 1;
+                    if (zero_streak >= 2) {
+                        in_cloud = false;
+                    }
+                }
+                t += step_dt;
+            }
+        }
+
+        if (!cirrus_in_front && cirrus_trans < 0.999) {
+            accum_rgb += accum_trans * cirrus_rgb;
+            accum_trans *= cirrus_trans;
+        }
+
+        cur_cloud = vec4(max(accum_rgb, vec3(0.0)), clamp(accum_trans, 0.0, 1.0));
+        if (zone_blend > 0.001) {
+            float rim_cloud_fade = mix(1.0, smoothstep(0.02, 0.14, rd.y), zone_blend);
+            cur_cloud.rgb *= rim_cloud_fade;
+            cur_cloud.a = mix(1.0, cur_cloud.a, rim_cloud_fade);
+        }
+    }
+
+    s_cloud[gl_LocalInvocationID.y][gl_LocalInvocationID.x] = cur_cloud;
+    barrier();
+
+    if (!in_bounds) return;
+
+    // Velocity-clamped temporal reprojection with 3x3 shared-memory neighborhood AABB clamp
+    if (frame.screen_time_jitter.w > 0.5) {
+        int lx = int(gl_LocalInvocationID.x);
+        int ly = int(gl_LocalInvocationID.y);
+        int max_lx = min(7, out_size.x - 1 - int(gl_WorkGroupID.x * 8u));
+        int max_ly = min(7, out_size.y - 1 - int(gl_WorkGroupID.y * 8u));
+
+        vec4 nbr_min = cur_cloud;
+        vec4 nbr_max = cur_cloud;
+        for (int dy = -1; dy <= 1; ++dy) {
+            int ny = clamp(ly + dy, 0, max_ly);
+            for (int dx = -1; dx <= 1; ++dx) {
+                int nx = clamp(lx + dx, 0, max_lx);
+                vec4 c = s_cloud[ny][nx];
+                nbr_min = min(nbr_min, c);
+                nbr_max = max(nbr_max, c);
+            }
+        }
+
+        float fallback_mid_y = 0.5 * (layer1_min_y + layer1_max_y) - frame.cam_world_pos_alt.y;
+        float fallback_t = (fallback_mid_y * rd.y > 0.0 && abs(rd.y) > 0.04)
+            ? clamp(fallback_mid_y / rd.y, 120.0, 8000.0)
+            : 2500.0;
+        float repr_dist = (hit_weight > 0.02)
+            ? clamp(hit_dist_accum / hit_weight, t_enter, scene_dist_m)
+            : min(fallback_t, scene_dist_m);
+
+        vec3 prev_rel = rd * repr_dist + frame.camera_delta_near.xyz;
+        vec4 prev_clip = frame.prev_unjittered_view_proj * vec4(prev_rel, 1.0);
+        if (prev_clip.w > frame.camera_delta_near.w) {
+            vec2 prev_uv = (prev_clip.xy / prev_clip.w) * 0.5 + 0.5;
+            if (all(greaterThanEqual(prev_uv, vec2(0.001))) && all(lessThanEqual(prev_uv, vec2(0.999)))) {
+                vec4 prev_cloud = textureLod(u_prev_clouds, prev_uv, 0.0);
+                if (!any(isnan(prev_cloud)) && !any(isinf(prev_cloud))) {
+                    vec2 px_disp = abs(prev_uv - uv) * vec2(out_size);
+                    float cam_speed_conf = exp(-length(frame.camera_delta_near.xyz) * 0.22);
+                    float px_conf = exp(-length(px_disp) * 0.18);
+                    float stationary_conf = clamp(cam_speed_conf * px_conf, 0.0, 1.0);
+                    vec4 nbr_span = nbr_max - nbr_min;
+                    float has_cloud = smoothstep(0.005, 0.06, 1.0 - nbr_min.a);
+                    float trans_diff = abs(prev_cloud.a - cur_cloud.a);
+                    float edge_conf = exp(-trans_diff * 5.0);
+                    float hist_w = mix(0.22, 0.78, stationary_conf * edge_conf);
+
+                    vec4 margin = vec4(
+                        nbr_span.rgb * 0.12 + vec3(0.012) * has_cloud,
+                        nbr_span.a * 0.12 + 0.015 * has_cloud
+                    );
+                    vec4 clamped_prev = clamp(
+                        prev_cloud,
+                        max(vec4(0.0), nbr_min - margin),
+                        min(vec4(100.0, 100.0, 100.0, 1.0), nbr_max + margin)
+                    );
+                    cur_cloud = mix(cur_cloud, clamped_prev, hist_w);
+                    cur_cloud = vec4(max(cur_cloud.rgb, vec3(0.0)), clamp(cur_cloud.a, 0.0, 1.0));
+                }
+            }
+        }
+    }
+
+    imageStore(u_clouds_out, gid, cur_cloud);
+}

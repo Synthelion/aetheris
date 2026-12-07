@@ -1,0 +1,86 @@
+#version 450
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+layout(set = 0, binding = 0) uniform sampler3D u_gi_src;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image3D u_gi_dst;
+layout(set = 0, binding = 2) uniform sampler3D u_gi_albedo_occ;
+
+const ivec3 OFFSETS[6] = ivec3[6](
+    ivec3( 1,  0,  0),
+    ivec3(-1,  0,  0),
+    ivec3( 0,  1,  0), // +Y (upward neighbor)
+    ivec3( 0, -1,  0), // -Y (downward neighbor)
+    ivec3( 0,  0,  1),
+    ivec3( 0,  0, -1)
+);
+
+// Sum = 1.0; +Y weighted slightly higher to favor downward sky infiltration into open arches/interiors.
+const float WEIGHTS[6] = float[6](
+    0.16,
+    0.16,
+    0.24,
+    0.12,
+    0.16,
+    0.16
+);
+
+void main() {
+    ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 size = imageSize(u_gi_dst);
+    if (gid.x >= size.x || gid.y >= size.y || gid.z >= size.z) {
+        return;
+    }
+
+    vec4 src = texelFetch(u_gi_src, gid, 0);
+    vec4 alb_occ = texelFetch(u_gi_albedo_occ, gid, 0);
+    bool is_solid = alb_occ.a > 0.5;
+
+    vec3 rad_sum = vec3(0.0);
+    float sky_sum = 0.0;
+
+    for (int i = 0; i < 6; ++i) {
+        ivec3 nid = gid + OFFSETS[i];
+        float w = WEIGHTS[i];
+
+        if (nid.y >= size.y) {
+            // Above top of GI volume: open sky visibility
+            sky_sum += w * 1.0;
+            continue;
+        }
+
+        ivec3 cnid = clamp(nid, ivec3(0), size - 1);
+        vec4 n_src = texelFetch(u_gi_src, cnid, 0);
+        float n_occ = texelFetch(u_gi_albedo_occ, cnid, 0).a;
+
+        if (is_solid) {
+            // Solid surface voxels gather irradiance from adjacent air/surface radiance
+            if (n_occ <= 0.5) {
+                rad_sum += n_src.rgb * w;
+                sky_sum += n_src.a * w;
+            } else {
+                rad_sum += n_src.rgb * (w * 0.25);
+            }
+        } else {
+            // Air voxels gather radiance from both air and lit surfaces; sky visibility only passes through air
+            rad_sum += n_src.rgb * w;
+            if (n_occ <= 0.5) {
+                sky_sum += n_src.a * w;
+            }
+        }
+    }
+
+    vec3 bounced;
+    float out_sky;
+    if (is_solid) {
+        vec3 bounce_albedo = clamp(alb_occ.rgb, vec3(0.0), vec3(0.9));
+        bounced = rad_sum * bounce_albedo * 0.72;
+        out_sky = sky_sum * 0.35;
+    } else {
+        bounced = rad_sum * 0.76;
+        out_sky = max(src.a, sky_sum * 0.90);
+    }
+
+    vec3 out_rgb = max(src.rgb, bounced);
+    imageStore(u_gi_dst, gid, vec4(out_rgb, clamp(out_sky, 0.0, 1.0)));
+}

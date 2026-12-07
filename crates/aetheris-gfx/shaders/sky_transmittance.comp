@@ -1,0 +1,35 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "atmosphere_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D u_transmittance;
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(u_transmittance);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    float r, mu;
+    r_mu_from_transmittance_uv(uv, r, mu);
+
+    vec3 ro = vec3(0.0, r, 0.0);
+    vec3 rd = vec3(sqrt(max(0.0, 1.0 - mu * mu)), mu, 0.0);
+
+    float t_exit = ray_sphere_intersect_exit(ro, rd, ATMO_RADIUS_KM);
+    vec3 optical_depth = vec3(0.0);
+    const int STEPS = 40;
+    float dt = max(0.0, t_exit) / float(STEPS);
+
+    for (int i = 0; i < STEPS; ++i) {
+        float t = (float(i) + 0.5) * dt;
+        vec3 p = ro + rd * t;
+        float alt = length(p) - EARTH_RADIUS_KM;
+        MediumSample m = sample_medium(alt);
+        optical_depth += m.extinction * dt;
+    }
+
+    vec3 transmittance = exp(-optical_depth);
+    imageStore(u_transmittance, gid, vec4(transmittance, 1.0));
+}

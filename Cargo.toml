@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aetheris-core",
+    "crates/aetheris-world",
+    "crates/aetheris-vk",
+    "crates/aetheris-gfx",
+    "crates/aetheris-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Aetheris Contributors"]
+repository = "https://github.com/Advnirr/aetheris"
+readme = "README.md"
+keywords = ["voxel", "vulkan", "rendering", "engine", "gamedev"]
+categories = ["graphics", "game-engines", "rendering::engine"]
+
+[workspace.dependencies]
+ash = "0.38"
+ash-window = "0.13"
+gpu-allocator = { version = "0.27", default-features = false, features = ["vulkan"] }
+winit = "0.30"
+raw-window-handle = "0.6"
+glam = "0.30"
+egui = "0.33"
+egui-winit = { version = "0.33", default-features = false, features = ["wayland", "x11"] }
+bytemuck = { version = "1.24", features = ["derive"] }
+rayon = "1.11"
+lz4_flex = "0.11"
+flate2 = "1.1"
+png = "0.17"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+ahash = "0.8"
+
+[profile.dev]
+debug = 1
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 2

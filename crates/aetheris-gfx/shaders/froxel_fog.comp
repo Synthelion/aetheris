@@ -1,0 +1,202 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "atmosphere_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform RenderFrameUBO {
+    mat4 view_proj;
+    mat4 inv_view_proj;
+    mat4 unjittered_view_proj;
+    mat4 prev_unjittered_view_proj;
+    vec4 sun_dir_intensity;
+    vec4 cam_world_pos_alt;   // xyz = world pos, w = cam_altitude_km
+    vec4 camera_delta_near;   // xyz = cur_cam - prev_cam, w = z_near
+    vec4 screen_time_jitter;  // width, height, time_sec, frame_index_f32
+    vec4 jitter_and_aerial;   // jitter_ndc_x, jitter_ndc_y, prev_jitter_x, prev_jitter_y
+    uvec4 quality_flags;      // shadow_pcf_taps, enable_gtao, enable_voxel_gi, water_ssr_steps
+    vec4 cloud_layer_params;  // layer1_min_y, layer1_max_y, layer2_y, cloud_steps_f32
+    vec4 fog_and_gi_origin;   // gi_origin_rel_x, gi_origin_rel_y, gi_origin_rel_z, gi_span_m
+    vec4 floor_sky_zenith;    // rgb = zenith color, w = radius
+    vec4 floor_sky_horizon;   // rgb = horizon color, w = floor_sun_elev_sin
+    vec4 floor_sky_params;    // x = blend (0..1), y = floor_y_world, z = sky_y_world, w = sun_intensity_scale
+    vec4 floor_sky_center_rel;// xy = (zone_center_xz - cam_pos_xz), z = cam_pos_y, w = 0.0
+} frame;
+
+layout(std140, set = 0, binding = 1) uniform CsmUBO {
+    mat4 light_view_proj[4];
+    vec4 cascade_splits;
+    vec4 bias_params;
+    vec4 sky_zone_clip;
+    vec4 sky_zone_flags;
+} csm;
+
+layout(set = 0, binding = 2) uniform sampler2DArray u_csm_shadow;
+layout(set = 0, binding = 3) uniform sampler2D u_transmittance;
+layout(set = 0, binding = 4) uniform sampler2D u_sky_view;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image3D u_froxel_out;
+
+float interleaved_gradient_noise(vec2 pixel) {
+    vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
+    return fract(magic.z * fract(dot(pixel, magic.xy)));
+}
+
+float fog_hash21(vec2 p) {
+    uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334673u;
+    return float(n) * (1.0 / 4294967295.0);
+}
+
+float fog_noise_2d(vec2 p) {
+    vec2 fp = floor(p);
+    vec2 f = p - fp;
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = fog_hash21(fp);
+    float b = fog_hash21(fp + vec2(1.0, 0.0));
+    float c = fog_hash21(fp + vec2(0.0, 1.0));
+    float d = fog_hash21(fp + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float slice_dist(float z_coord) {
+    return 0.5 * pow(2400.0 / 0.5, z_coord / 64.0);
+}
+
+float sample_csm_shadow(vec3 rel_pos, float dist_m) {
+    if (csm.cascade_splits.w <= 0.0 || dist_m > csm.cascade_splits.w) {
+        return 1.0;
+    }
+
+    int cascade = 3;
+    if (dist_m < csm.cascade_splits.x * 0.90) {
+        cascade = 0;
+    } else if (dist_m < csm.cascade_splits.y * 0.90) {
+        cascade = 1;
+    } else if (dist_m < csm.cascade_splits.z * 0.90) {
+        cascade = 2;
+    }
+
+    vec2 suv = vec2(0.0);
+    float ref_z = 0.0;
+    bool valid = false;
+    for (int c = cascade; c < 4; ++c) {
+        vec4 sc = csm.light_view_proj[c] * vec4(rel_pos, 1.0);
+        if (abs(sc.w) < 1e-6) continue;
+        vec3 proj = sc.xyz / sc.w;
+        vec2 uv_c = proj.xy * 0.5 + 0.5;
+        if (!any(lessThan(uv_c, vec2(0.005))) && !any(greaterThan(uv_c, vec2(0.995))) && proj.z > 0.0 && proj.z < 1.0) {
+            cascade = c;
+            suv = uv_c;
+            ref_z = proj.z;
+            valid = true;
+            break;
+        }
+    }
+    if (!valid) {
+        return 1.0;
+    }
+
+    float z_span_m = 1.0 / max(length(vec3(
+        csm.light_view_proj[cascade][0][2],
+        csm.light_view_proj[cascade][1][2],
+        csm.light_view_proj[cascade][2][2]
+    )), 1e-6);
+    float csm_res = (csm.bias_params.w > 1.0)
+        ? csm.bias_params.w
+        : float(textureSize(u_csm_shadow, 0).x);
+    float texel_m = (2.0 * csm.cascade_splits[cascade]) / max(csm_res, 512.0);
+    float bias = (texel_m * 0.55) / z_span_m;
+
+    float map_z = textureLod(u_csm_shadow, vec3(suv, float(cascade)), 0.0).r;
+    float lit = (ref_z - bias <= map_z) ? 1.0 : 0.0;
+    float fade_end = smoothstep(csm.cascade_splits.w * 0.85, csm.cascade_splits.w, dist_m);
+    return mix(lit, 1.0, fade_end);
+}
+
+void main() {
+    ivec3 vol_size = imageSize(u_froxel_out);
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= vol_size.x || gid.y >= vol_size.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(vol_size.xy);
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 ray_pt = frame.inv_view_proj * vec4(ndc, 0.5, 1.0);
+    vec3 rd = normalize(ray_pt.xyz / ray_pt.w);
+
+    vec3 sun_dir = normalize(frame.sun_dir_intensity.xyz);
+    float cam_alt = max(0.002, frame.cam_world_pos_alt.w);
+    float r_surf = EARTH_RADIUS_KM + cam_alt;
+
+    vec3 sun_trans = sample_transmittance(u_transmittance, r_surf, max(sun_dir.y, -0.02));
+    float sun_vis = smoothstep(-0.04, 0.06, sun_dir.y);
+    float zone_blend = frame.floor_sky_params.x;
+    vec3 sun_radiance = sun_trans * frame.sun_dir_intensity.w * sun_vis
+        * mix(1.0, frame.floor_sky_params.w, zone_blend * 0.45);
+
+    vec3 sky_zenith = texture(u_sky_view, skyview_uv_from_dir(r_surf, vec3(0.0, 1.0, 0.0), sun_dir)).rgb;
+    vec3 sky_dir = texture(u_sky_view, skyview_uv_from_dir(r_surf, normalize(vec3(rd.x, max(rd.y, 0.05), rd.z)), sun_dir)).rgb;
+    vec3 ambient_sky = mix(sky_zenith, sky_dir, 0.55) * 0.16;
+    if (zone_blend > 0.001) {
+        float day_factor = 0.85 * sun_vis + 0.15;
+        vec3 zone_ambient = mix(frame.floor_sky_horizon.rgb, frame.floor_sky_zenith.rgb, 0.38) * 0.20 * day_factor;
+        float tint_w = zone_blend * mix(0.10, 0.26, smoothstep(0.10, 0.35, sun_dir.y));
+        ambient_sky = mix(ambient_sky, zone_ambient, tint_w);
+    }
+    // Cool alpine-blue ambient scatter, clean at low sun so warm shafts stand out
+    float low_sun = smoothstep(0.45, 0.05, sun_dir.y);
+    ambient_sky *= mix(vec3(0.76, 0.90, 1.18), vec3(0.95, 0.86, 0.88), low_sun * 0.55);
+
+    float cos_theta = dot(rd, sun_dir);
+    // Tight forward solar shaft lobe + gentle broad Mie
+    float phase_shaft = hg_phase(0.84, cos_theta);
+    float phase_broad = hg_phase(0.42, cos_theta);
+    float phase_m = phase_shaft + 0.10 * phase_broad;
+    float ign = interleaved_gradient_noise(vec2(gid) + 5.588238 * mod(frame.screen_time_jitter.w, 64.0));
+
+    vec3 accum_rgb = vec3(0.0);
+    float accum_trans = 1.0;
+
+    for (int z = 0; z < vol_size.z; ++z) {
+        float d_prev = (z == 0) ? 0.0 : slice_dist(float(z));
+        float d_mid = slice_dist(float(z) + 0.5);
+        float d_next = slice_dist(float(z) + 1.0);
+        float dt = d_next - d_prev;
+
+        // 2-substep slice sampling for sharper god-ray shadow definition
+        float d_s0 = mix(d_prev, d_next, 0.15 + 0.35 * ign);
+        float d_s1 = mix(d_prev, d_next, 0.55 + 0.35 * ign);
+        vec3 rel_pos0 = rd * d_s0;
+        vec3 rel_pos1 = rd * d_s1;
+        float world_y = frame.cam_world_pos_alt.y + 0.5 * (rel_pos0.y + rel_pos1.y);
+        vec2 world_xz = frame.cam_world_pos_alt.xz + 0.5 * (rel_pos0.xz + rel_pos1.xz);
+
+        // Two-tier height fog: clean foreground, valley mist, and distant depth separation.
+        float near_ramp = smoothstep(20.0, 90.0, d_mid);
+        float height_ref = mix(world_y + 30.0, max(world_y - frame.floor_sky_params.y, 0.0), zone_blend);
+        float regional_factor = exp(-max(height_ref, 0.0) * 0.0032);
+        float mist_patch = mix(0.68, 1.32, fog_noise_2d(world_xz * 0.012 + vec2(frame.screen_time_jitter.z * 0.015, 0.0)));
+        float valley_mist = exp(-max(height_ref, 0.0) * 0.048) * mist_patch;
+        float density = (0.00014 * regional_factor + 0.00052 * valley_mist)
+            * near_ramp
+            * mix(1.0, 1.45, low_sun)
+            * mix(1.0, 0.90, zone_blend);
+
+        float sh0 = sample_csm_shadow(rel_pos0, d_s0);
+        float sh1 = (z < 48) ? sample_csm_shadow(rel_pos1, d_s1) : sh0;
+        float shadow = 0.5 * (sh0 + sh1);
+
+        float sigma_t = density;
+        float sigma_s = density * 0.94;
+        float step_trans = exp(-sigma_t * dt);
+
+        vec3 in_scatter = sigma_s * (sun_radiance * phase_m * shadow * mix(2.2, 3.6, low_sun) + ambient_sky * mix(0.18, 0.85, shadow));
+        vec3 s_int = (sigma_t > 1e-6)
+            ? (in_scatter * (1.0 - step_trans) / sigma_t)
+            : (in_scatter * dt);
+
+        accum_rgb += accum_trans * s_int;
+        accum_trans *= step_trans;
+
+        imageStore(u_froxel_out, ivec3(gid, z), vec4(max(accum_rgb, vec3(0.0)), clamp(accum_trans, 0.0, 1.0)));
+    }
+}

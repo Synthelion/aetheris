@@ -1,0 +1,41 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D u_src_low;
+layout(set = 0, binding = 1) uniform sampler2D u_src_high;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D u_dst;
+
+layout(push_constant) uniform BloomUpsamplePush {
+    vec4 filter_radius_dst; // radius, dst_w, dst_h, 0
+} push;
+
+void main() {
+    uint dst_w = uint(push.filter_radius_dst.y);
+    uint dst_h = uint(push.filter_radius_dst.z);
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (uint(gid.x) >= dst_w || uint(gid.y) >= dst_h || dst_w == 0u || dst_h == 0u) {
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(float(dst_w), float(dst_h));
+    vec2 d = (1.0 / vec2(textureSize(u_src_low, 0))) * push.filter_radius_dst.x;
+
+    // 9-tap Jimenez tent filter: 1/16 * [1 2 1; 2 4 2; 1 2 1]
+    vec3 a = textureLod(u_src_low, uv + vec2(-d.x,  d.y), 0.0).rgb;
+    vec3 b = textureLod(u_src_low, uv + vec2( 0.0,  d.y), 0.0).rgb;
+    vec3 c = textureLod(u_src_low, uv + vec2( d.x,  d.y), 0.0).rgb;
+
+    vec3 e = textureLod(u_src_low, uv + vec2(-d.x,  0.0), 0.0).rgb;
+    vec3 f = textureLod(u_src_low, uv,                    0.0).rgb;
+    vec3 g = textureLod(u_src_low, uv + vec2( d.x,  0.0), 0.0).rgb;
+
+    vec3 h = textureLod(u_src_low, uv + vec2(-d.x, -d.y), 0.0).rgb;
+    vec3 i = textureLod(u_src_low, uv + vec2( 0.0, -d.y), 0.0).rgb;
+    vec3 j = textureLod(u_src_low, uv + vec2( d.x, -d.y), 0.0).rgb;
+
+    vec3 upsampled = (f * 4.0 + (b + e + g + i) * 2.0 + (a + c + h + j)) * (1.0 / 16.0);
+    vec3 high = texelFetch(u_src_high, gid, 0).rgb;
+
+    imageStore(u_dst, gid, vec4(max(high + upsampled, vec3(0.0)), 1.0));
+}

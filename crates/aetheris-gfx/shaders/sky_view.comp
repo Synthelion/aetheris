@@ -1,0 +1,85 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "atmosphere_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D u_transmittance;
+layout(set = 0, binding = 1) uniform sampler2D u_multiscatter;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D u_sky_view;
+
+layout(set = 0, binding = 3) uniform AtmosphereUBO {
+    mat4 inv_view_proj;
+    vec4 sun_dir_intensity;
+    vec4 cam_alt_km_aerial_max;
+} ubo;
+
+vec3 sample_multiscatter(float alt_km, float sun_cos_zenith) {
+    vec2 uv = vec2(
+        clamp(sun_cos_zenith * 0.5 + 0.5, 0.0, 1.0),
+        clamp(alt_km / (ATMO_RADIUS_KM - EARTH_RADIUS_KM), 0.0, 1.0)
+    );
+    return texture(u_multiscatter, uv).rgb;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(u_sky_view);
+    if (gid.x >= size.x || gid.y >= size.y) return;
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(size);
+    float cam_alt = max(0.002, ubo.cam_alt_km_aerial_max.x);
+    float r = EARTH_RADIUS_KM + cam_alt;
+    vec3 sun_dir = normalize(ubo.sun_dir_intensity.xyz);
+    vec3 rd = dir_from_skyview_uv(r, uv, sun_dir);
+    vec3 ro = vec3(0.0, r, 0.0);
+
+    float t_earth = ray_sphere_intersect_nearest(ro, rd, EARTH_RADIUS_KM);
+    float t_atmo = ray_sphere_intersect_exit(ro, rd, ATMO_RADIUS_KM);
+    float t_max = (t_earth > 0.0) ? min(t_earth, t_atmo) : t_atmo;
+
+    const int STEPS = 32;
+    float dt = max(0.0, t_max) / float(STEPS);
+    float cos_theta = dot(rd, sun_dir);
+    float phase_r = rayleigh_phase(cos_theta);
+    float phase_m = hg_phase(MIE_G, cos_theta);
+
+    vec3 lum = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+
+    for (int i = 0; i < STEPS; ++i) {
+        float t = (float(i) + 0.5) * dt;
+        vec3 p = ro + rd * t;
+        float pr = length(p);
+        float alt = pr - EARTH_RADIUS_KM;
+        MediumSample m = sample_medium(alt);
+
+        vec3 step_trans = exp(-m.extinction * dt);
+        float sun_mu = dot(p / pr, sun_dir);
+        vec3 sun_trans = sample_transmittance(u_transmittance, pr, sun_mu);
+        float earth_shadow = (ray_sphere_intersect_nearest(p, sun_dir, EARTH_RADIUS_KM) > 0.0) ? 0.0 : 1.0;
+
+        vec3 ms = sample_multiscatter(alt, sun_mu);
+        vec3 scatter_sun = (m.rayleigh_scatter * phase_r + vec3(m.mie_scatter * phase_m)) * sun_trans * earth_shadow;
+        vec3 scatter_ms = m.scattering * ms;
+        vec3 s_in = (scatter_sun + scatter_ms) * ubo.sun_dir_intensity.w;
+
+        vec3 s_int = (s_in - s_in * step_trans) / max(m.extinction, vec3(1e-6));
+        lum += throughput * s_int;
+        throughput *= step_trans;
+    }
+
+    if (t_earth > 0.0) {
+        vec3 p_ground = ro + rd * t_earth;
+        vec3 n_ground = normalize(p_ground);
+        float sun_mu = dot(n_ground, sun_dir);
+        vec3 sun_trans = sample_transmittance(u_transmittance, EARTH_RADIUS_KM, max(sun_mu, -0.05));
+        float ndl = max(0.0, sun_mu);
+        vec3 ms = sample_multiscatter(0.0, sun_mu);
+        // Soft luminous cool alpine atmospheric mist below the floating world
+        vec3 mist_albedo = vec3(0.46, 0.68, 0.96);
+        vec3 ground_lit = mist_albedo * ((ndl / PI) * sun_trans + ms * 0.95) * ubo.sun_dir_intensity.w * 0.56;
+        lum += throughput * ground_lit;
+    }
+
+    imageStore(u_sky_view, gid, vec4(lum, 1.0));
+}

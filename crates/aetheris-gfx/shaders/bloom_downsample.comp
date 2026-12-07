@@ -1,0 +1,97 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D u_src;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D u_dst;
+
+layout(push_constant) uniform BloomDownsamplePush {
+    uvec4 dst_size_first_mip; // dst_w, dst_h, is_mip0, 0
+} push;
+
+float luma(vec3 c) {
+    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+vec3 soft_threshold(vec3 color, float threshold, float knee) {
+    float br = max(color.r, max(color.g, color.b));
+    float rq = clamp(br - threshold + knee, 0.0, 2.0 * knee);
+    rq = (rq * rq) / max(4.0 * knee, 1e-5);
+    float weight = max(rq, br - threshold) / max(br, 1e-5);
+    return color * weight;
+}
+
+void main() {
+    uint dst_w = push.dst_size_first_mip.x;
+    uint dst_h = push.dst_size_first_mip.y;
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (uint(gid.x) >= dst_w || uint(gid.y) >= dst_h || dst_w == 0u || dst_h == 0u) {
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) / vec2(float(dst_w), float(dst_h));
+    vec2 texel = 1.0 / vec2(textureSize(u_src, 0));
+    float x = texel.x;
+    float y = texel.y;
+
+    // 13-tap Jimenez downsample pattern
+    vec3 a = max(textureLod(u_src, uv + vec2(-2.0 * x,  2.0 * y), 0.0).rgb, vec3(0.0));
+    vec3 b = max(textureLod(u_src, uv + vec2( 0.0,      2.0 * y), 0.0).rgb, vec3(0.0));
+    vec3 c = max(textureLod(u_src, uv + vec2( 2.0 * x,  2.0 * y), 0.0).rgb, vec3(0.0));
+
+    vec3 d = max(textureLod(u_src, uv + vec2(-1.0 * x,  1.0 * y), 0.0).rgb, vec3(0.0));
+    vec3 e = max(textureLod(u_src, uv + vec2( 1.0 * x,  1.0 * y), 0.0).rgb, vec3(0.0));
+
+    vec3 f = max(textureLod(u_src, uv + vec2(-2.0 * x,  0.0    ), 0.0).rgb, vec3(0.0));
+    vec3 g = max(textureLod(u_src, uv,                            0.0).rgb, vec3(0.0));
+    vec3 h = max(textureLod(u_src, uv + vec2( 2.0 * x,  0.0    ), 0.0).rgb, vec3(0.0));
+
+    vec3 i = max(textureLod(u_src, uv + vec2(-1.0 * x, -1.0 * y), 0.0).rgb, vec3(0.0));
+    vec3 j = max(textureLod(u_src, uv + vec2( 1.0 * x, -1.0 * y), 0.0).rgb, vec3(0.0));
+
+    vec3 k = max(textureLod(u_src, uv + vec2(-2.0 * x, -2.0 * y), 0.0).rgb, vec3(0.0));
+    vec3 l = max(textureLod(u_src, uv + vec2( 0.0,     -2.0 * y), 0.0).rgb, vec3(0.0));
+    vec3 m = max(textureLod(u_src, uv + vec2( 2.0 * x, -2.0 * y), 0.0).rgb, vec3(0.0));
+
+    vec3 result;
+    if (push.dst_size_first_mip.z != 0u) {
+        const float threshold = 1.1;
+        const float knee = 0.5;
+
+        a = soft_threshold(a, threshold, knee);
+        b = soft_threshold(b, threshold, knee);
+        c = soft_threshold(c, threshold, knee);
+        d = soft_threshold(d, threshold, knee);
+        e = soft_threshold(e, threshold, knee);
+        f = soft_threshold(f, threshold, knee);
+        g = soft_threshold(g, threshold, knee);
+        h = soft_threshold(h, threshold, knee);
+        i = soft_threshold(i, threshold, knee);
+        j = soft_threshold(j, threshold, knee);
+        k = soft_threshold(k, threshold, knee);
+        l = soft_threshold(l, threshold, knee);
+        m = soft_threshold(m, threshold, knee);
+
+        vec3 box0 = (a + b + f + g) * 0.25;
+        vec3 box1 = (b + c + g + h) * 0.25;
+        vec3 box2 = (f + g + k + l) * 0.25;
+        vec3 box3 = (g + h + l + m) * 0.25;
+        vec3 box4 = (d + e + i + j) * 0.25;
+
+        float kw0 = 0.125 / (1.0 + luma(box0));
+        float kw1 = 0.125 / (1.0 + luma(box1));
+        float kw2 = 0.125 / (1.0 + luma(box2));
+        float kw3 = 0.125 / (1.0 + luma(box3));
+        float kw4 = 0.5   / (1.0 + luma(box4));
+
+        result = (box0 * kw0 + box1 * kw1 + box2 * kw2 + box3 * kw3 + box4 * kw4)
+               / max(kw0 + kw1 + kw2 + kw3 + kw4, 1e-5);
+    } else {
+        result  = g * 0.125;
+        result += (a + c + k + m) * 0.03125;
+        result += (b + f + h + l) * 0.0625;
+        result += (d + e + i + j) * 0.125;
+    }
+
+    imageStore(u_dst, gid, vec4(max(result, vec3(0.0)), 1.0));
+}

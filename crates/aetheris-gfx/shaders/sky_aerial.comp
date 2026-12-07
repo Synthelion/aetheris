@@ -1,0 +1,79 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "atmosphere_common.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(set = 0, binding = 0) uniform sampler2D u_transmittance;
+layout(set = 0, binding = 1) uniform sampler2D u_multiscatter;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image3D u_aerial;
+
+layout(set = 0, binding = 3) uniform AtmosphereUBO {
+    mat4 inv_view_proj;
+    vec4 sun_dir_intensity;
+    vec4 cam_alt_km_aerial_max;
+} ubo;
+
+vec3 sample_multiscatter(float alt_km, float sun_cos_zenith) {
+    vec2 uv = vec2(
+        clamp(sun_cos_zenith * 0.5 + 0.5, 0.0, 1.0),
+        clamp(alt_km / (ATMO_RADIUS_KM - EARTH_RADIUS_KM), 0.0, 1.0)
+    );
+    return texture(u_multiscatter, uv).rgb;
+}
+
+void main() {
+    ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+    ivec3 size = imageSize(u_aerial);
+    if (gid.x >= size.x || gid.y >= size.y || gid.z >= size.z) return;
+
+    vec2 uv = (vec2(gid.xy) + 0.5) / vec2(size.xy);
+    vec2 ndc = uv * 2.0 - 1.0;
+    vec4 world_pt = ubo.inv_view_proj * vec4(ndc, 0.5, 1.0);
+    vec3 rd = normalize(world_pt.xyz / world_pt.w);
+
+    float cam_alt = max(0.002, ubo.cam_alt_km_aerial_max.x);
+    float r = EARTH_RADIUS_KM + cam_alt;
+    vec3 ro = vec3(0.0, r, 0.0);
+    vec3 sun_dir = normalize(ubo.sun_dir_intensity.xyz);
+
+    float slice_t = (float(gid.z) + 0.5) / float(size.z);
+    float max_dist_km = max(0.5, ubo.cam_alt_km_aerial_max.y);
+    // Quadratic depth distribution for high precision near camera + smooth multi-km fade
+    float target_dist_km = slice_t * slice_t * max_dist_km;
+
+    const int STEPS = 16;
+    float dt = target_dist_km / float(STEPS);
+    float cos_theta = dot(rd, sun_dir);
+    float phase_r = rayleigh_phase(cos_theta);
+    float phase_m = hg_phase(MIE_G, cos_theta);
+
+    vec3 lum = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+
+    for (int i = 0; i < STEPS; ++i) {
+        float t = (float(i) + 0.5) * dt;
+        vec3 p = ro + rd * t;
+        float pr = length(p);
+        float alt = pr - EARTH_RADIUS_KM;
+        MediumSample m = sample_medium(alt);
+
+        vec3 step_trans = exp(-m.extinction * dt);
+        float sun_mu = dot(p / pr, sun_dir);
+        vec3 sun_trans = sample_transmittance(u_transmittance, pr, sun_mu);
+        float earth_shadow = (pr >= EARTH_RADIUS_KM)
+            ? ((ray_sphere_intersect_nearest(p, sun_dir, EARTH_RADIUS_KM) > 0.0) ? 0.0 : 1.0)
+            : smoothstep(-0.04, 0.02, sun_mu);
+
+        vec3 ms = sample_multiscatter(alt, sun_mu);
+        vec3 scatter_sun = (m.rayleigh_scatter * phase_r + vec3(m.mie_scatter * phase_m)) * sun_trans * earth_shadow;
+        vec3 scatter_ms = m.scattering * ms;
+        vec3 s_in = (scatter_sun + scatter_ms) * ubo.sun_dir_intensity.w;
+
+        vec3 s_int = (s_in - s_in * step_trans) / max(m.extinction, vec3(1e-6));
+        lum += throughput * s_int;
+        throughput *= step_trans;
+    }
+
+    float mean_trans = dot(throughput, vec3(1.0 / 3.0));
+    imageStore(u_aerial, gid, vec4(lum, clamp(mean_trans, 0.0, 1.0)));
+}

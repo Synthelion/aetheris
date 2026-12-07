@@ -1,0 +1,30 @@
+[package]
+name = "aetheris-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Aetheris interactive viewport, CLI, headless benchmark runner, and JSON-RPC 2.0 server"
+
+[[bin]]
+name = "aetheris"
+path = "src/main.rs"
+
+[dependencies]
+aetheris-core = { path = "../aetheris-core" }
+aetheris-world = { path = "../aetheris-world" }
+aetheris-gfx = { path = "../aetheris-gfx" }
+aetheris-vk = { path = "../aetheris-vk" }
+winit.workspace = true
+egui.workspace = true
+egui-winit.workspace = true
+glam.workspace = true
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+rayon.workspace = true
