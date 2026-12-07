@@ -779,8 +779,9 @@ void main() {
         color = mix(color, haze_col, mtn_haze);
     }
 
-    // 3D Froxel Volumetric Fog (exponential slice mapping)
-    float froxel_w = clamp(log(max(dist, 0.5) / 0.5) / log(2400.0 / 0.5), 0.0, 1.0);
+    // 3D Froxel Volumetric Fog (exponential slice mapping, clamped behind surface)
+    float froxel_z = 64.0 * log(max(dist, 0.5) / 0.5) / log(2400.0 / 0.5);
+    float froxel_w = clamp((max(froxel_z - 1.0, 0.0) + 0.5) / 64.0, 0.5 / 64.0, 63.5 / 64.0);
     vec4 froxel = texture(u_froxel_fog, vec3(uv, froxel_w));
     color = color * froxel.a + froxel.rgb;
 

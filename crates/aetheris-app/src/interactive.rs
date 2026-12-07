@@ -431,6 +431,7 @@ pub fn run_interactive(
         sun_azim_deg,
         cycle_sun: false,
         sun_cycle_phase: 0.5,
+        sun_cycle_speed: 0.25_f32,
         sse_threshold,
         enable_hiz,
         enable_sky_zones: true,
@@ -513,6 +514,7 @@ struct InteractiveApp {
     sun_azim_deg: f32,
     cycle_sun: bool,
     sun_cycle_phase: f32,
+    sun_cycle_speed: f32,
     sse_threshold: f32,
     enable_hiz: bool,
     enable_sky_zones: bool,
@@ -1364,9 +1366,10 @@ impl InteractiveApp {
 
     fn update_movement_and_sun(&mut self, dt: f32) {
         if self.cycle_sun {
-            self.sun_azim_deg = (self.sun_azim_deg + 10.0 * dt).rem_euclid(360.0);
+            let speed = self.sun_cycle_speed.clamp(0.0, 5.0);
+            self.sun_azim_deg = (self.sun_azim_deg + 10.0 * speed * dt).rem_euclid(360.0);
             self.sun_cycle_phase =
-                (self.sun_cycle_phase + 0.08 * dt).rem_euclid(std::f32::consts::TAU);
+                (self.sun_cycle_phase + 0.08 * speed * dt).rem_euclid(std::f32::consts::TAU);
             self.sun_elev_deg = 28.0 + 46.0 * self.sun_cycle_phase.sin();
         }
 
@@ -1600,6 +1603,7 @@ impl InteractiveApp {
         let mut sun_el = self.sun_elev_deg;
         let mut sun_az = self.sun_azim_deg;
         let mut cycle_sun = self.cycle_sun;
+        let mut sun_cycle_speed = self.sun_cycle_speed;
         let mut speed = self.camera.move_speed;
         let mut sse = self.sse_threshold;
         let mut hiz = self.enable_hiz;
@@ -1680,6 +1684,7 @@ impl InteractiveApp {
                     sun_elev_deg: &mut sun_el,
                     sun_azim_deg: &mut sun_az,
                     cycle_sun: &mut cycle_sun,
+                    sun_cycle_speed: &mut sun_cycle_speed,
                     sse_threshold: &mut sse,
                     enable_hiz: &mut hiz,
                     fly_speed: &mut speed,
@@ -1725,6 +1730,7 @@ impl InteractiveApp {
                                 &mut sun_el,
                                 &mut sun_az,
                                 &mut cycle_sun,
+                                &mut sun_cycle_speed,
                                 &mut sse,
                                 &mut hiz,
                                 &mut speed,
@@ -1928,9 +1934,13 @@ impl InteractiveApp {
         self.bloom_strength = bloom_strength;
         self.camera.fov_y_deg = fov_y_deg.clamp(20.0, 120.0);
         self.manual_exposure = manual_exp;
+        if !self.cycle_sun && cycle_sun {
+            self.sun_cycle_phase = ((sun_el - 28.0) / 46.0).clamp(-1.0, 1.0).asin();
+        }
         self.sun_elev_deg = sun_el;
         self.sun_azim_deg = sun_az;
         self.cycle_sun = cycle_sun;
+        self.sun_cycle_speed = sun_cycle_speed;
         self.camera.move_speed = speed;
         self.sse_threshold = sse;
         self.enable_hiz = hiz;

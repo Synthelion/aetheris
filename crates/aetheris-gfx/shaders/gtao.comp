@@ -49,8 +49,10 @@ void main() {
         return;
     }
 
-    vec2 uv = (vec2(gid) + 0.5) / vec2(out_size);
-    float depth = textureLod(u_depth, uv, 0.0).r;
+    ivec2 depth_size = textureSize(u_depth, 0);
+    ivec2 full_px = clamp(gid * 2, ivec2(0), depth_size - 1);
+    vec2 uv = (vec2(full_px) + 0.5) / vec2(depth_size);
+    float depth = texelFetch(u_depth, full_px, 0).r;
     if (depth <= 1e-7) {
         imageStore(u_gtao_out, gid, vec4(1.0, 1.0, 0.0, 0.0));
         return;
@@ -58,8 +60,15 @@ void main() {
 
     vec3 P = reconstruct_rel_pos(uv, depth);
     float dist = length(P);
+    float dist_fade = 1.0 - smoothstep(180.0, 360.0, dist);
+    if (dist_fade <= 0.001) {
+        vec3 N_far = normalize(texelFetch(u_normal_flags, full_px, 0).xyz);
+        imageStore(u_gtao_out, gid, vec4(1.0, clamp(N_far.y * 0.5 + 0.5, 0.0, 1.0), 0.0, 0.0));
+        return;
+    }
+
     vec3 V = -P / max(dist, 1e-5);
-    vec3 N = normalize(textureLod(u_normal_flags, uv, 0.0).xyz);
+    vec3 N = normalize(texelFetch(u_normal_flags, full_px, 0).xyz);
 
     // Estimate meters per UV unit on the local depth plane for FOV-independent radius
     vec3 p_dx = reconstruct_rel_pos(uv + vec2(0.01, 0.0), depth) - P;
@@ -72,7 +81,7 @@ void main() {
         radius_world / max(m_per_uv_x, 1e-3),
         radius_world / max(m_per_uv_y, 1e-3)
     );
-    uv_radius = clamp(uv_radius, 2.0 / vec2(out_size), vec2(0.10));
+    uv_radius = clamp(uv_radius, 3.0 / vec2(depth_size), vec2(0.10));
 
     float frame_idx = mod(frame.screen_time_jitter.w, 64.0);
     float noise_rot = ign(vec2(gid) + vec2(frame_idx * 5.588238, frame_idx * 17.1319));
@@ -115,14 +124,18 @@ void main() {
             // Positive side (+dir)
             vec2 uv1 = uv + offset_uv;
             if (uv1.x > 0.0 && uv1.x < 1.0 && uv1.y > 0.0 && uv1.y < 1.0) {
-                float d1 = textureLod(u_depth, uv1, 0.0).r;
-                if (d1 > 1e-7) {
-                    vec3 delta1 = reconstruct_rel_pos(uv1, d1) - P;
-                    float len1 = length(delta1);
-                    if (len1 > 1e-4) {
-                        float falloff1 = clamp(1.0 - len1 / (radius_world * 1.45), 0.0, 1.0);
-                        float cos_h1 = mix(max_cos1_init, dot(delta1 / len1, V), falloff1);
-                        max_cos1 = max(max_cos1, cos_h1);
+                ivec2 p1 = clamp(ivec2(floor(uv1 * vec2(depth_size))), ivec2(0), depth_size - 1);
+                if (p1 != full_px) {
+                    float d1 = texelFetch(u_depth, p1, 0).r;
+                    if (d1 > 1e-7) {
+                        vec2 snapped_uv1 = (vec2(p1) + 0.5) / vec2(depth_size);
+                        vec3 delta1 = reconstruct_rel_pos(snapped_uv1, d1) - P;
+                        float len1 = length(delta1);
+                        if (len1 > 1e-4) {
+                            float falloff1 = clamp(1.0 - len1 / (radius_world * 1.45), 0.0, 1.0);
+                            float cos_h1 = mix(max_cos1_init, dot(delta1 / len1, V), falloff1);
+                            max_cos1 = max(max_cos1, cos_h1);
+                        }
                     }
                 }
             }
@@ -130,14 +143,18 @@ void main() {
             // Negative side (-dir)
             vec2 uv2 = uv - offset_uv;
             if (uv2.x > 0.0 && uv2.x < 1.0 && uv2.y > 0.0 && uv2.y < 1.0) {
-                float d2 = textureLod(u_depth, uv2, 0.0).r;
-                if (d2 > 1e-7) {
-                    vec3 delta2 = reconstruct_rel_pos(uv2, d2) - P;
-                    float len2 = length(delta2);
-                    if (len2 > 1e-4) {
-                        float falloff2 = clamp(1.0 - len2 / (radius_world * 1.45), 0.0, 1.0);
-                        float cos_h2 = mix(max_cos2_init, dot(delta2 / len2, V), falloff2);
-                        max_cos2 = max(max_cos2, cos_h2);
+                ivec2 p2 = clamp(ivec2(floor(uv2 * vec2(depth_size))), ivec2(0), depth_size - 1);
+                if (p2 != full_px) {
+                    float d2 = texelFetch(u_depth, p2, 0).r;
+                    if (d2 > 1e-7) {
+                        vec2 snapped_uv2 = (vec2(p2) + 0.5) / vec2(depth_size);
+                        vec3 delta2 = reconstruct_rel_pos(snapped_uv2, d2) - P;
+                        float len2 = length(delta2);
+                        if (len2 > 1e-4) {
+                            float falloff2 = clamp(1.0 - len2 / (radius_world * 1.45), 0.0, 1.0);
+                            float cos_h2 = mix(max_cos2_init, dot(delta2 / len2, V), falloff2);
+                            max_cos2 = max(max_cos2, cos_h2);
+                        }
                     }
                 }
             }
@@ -161,10 +178,10 @@ void main() {
     }
 
     float ao = clamp(ao_sum / float(SLICES), 0.0, 1.0);
-    ao = clamp(pow(ao, 1.75), 0.06, 1.0);
+    ao = mix(1.0, clamp(pow(ao, 1.75), 0.06, 1.0), dist_fade);
 
     vec3 bent_N = (length(bent_dir_acc) > 1e-4)
-        ? normalize(mix(N, normalize(bent_dir_acc), 0.65))
+        ? normalize(mix(N, normalize(bent_dir_acc), 0.65 * dist_fade))
         : N;
     float bent_sky = clamp(bent_N.y * 0.5 + 0.5, 0.0, 1.0);
 

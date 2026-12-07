@@ -194,6 +194,7 @@ pub struct MenuContext<'a> {
     pub sun_elev_deg: &'a mut f32,
     pub sun_azim_deg: &'a mut f32,
     pub cycle_sun: &'a mut bool,
+    pub sun_cycle_speed: &'a mut f32,
     pub sse_threshold: &'a mut f32,
     pub enable_hiz: &'a mut bool,
     pub fly_speed: &'a mut f32,
@@ -242,6 +243,7 @@ pub fn draw_quality_controls(
     sun_el: &mut f32,
     sun_az: &mut f32,
     cycle_sun: &mut bool,
+    sun_cycle_speed: &mut f32,
     sse: &mut f32,
     hiz: &mut bool,
     speed: &mut f32,
@@ -312,6 +314,14 @@ pub fn draw_quality_controls(
     }
     ui.add(egui::Slider::new(sun_el, -25.0..=85.0).text("Sun Elevation °"));
     ui.add(egui::Slider::new(sun_az, 0.0..=360.0).text("Sun Azimuth °"));
+    if *cycle_sun {
+        ui.add(
+            egui::Slider::new(sun_cycle_speed, 0.02_f32..=3.0_f32)
+                .logarithmic(true)
+                .suffix("x")
+                .text("Day/Night Speed"),
+        );
+    }
     if *clouds_on {
         ui.add(egui::Slider::new(&mut cloud_band_y[0], -400.0..=1200.0).text("Cloud Base Y"));
         let min_top = cloud_band_y[0] + 80.0;
@@ -1317,6 +1327,7 @@ fn draw_graphics_page(ui: &mut egui::Ui, state: &mut MenuState, ctx: &mut MenuCo
                 ctx.sun_elev_deg,
                 ctx.sun_azim_deg,
                 ctx.cycle_sun,
+                ctx.sun_cycle_speed,
                 ctx.sse_threshold,
                 ctx.enable_hiz,
                 ctx.fly_speed,

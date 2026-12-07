@@ -148,15 +148,17 @@ void main() {
 
     float cos_theta = dot(rd, sun_dir);
     // Tight forward solar shaft lobe + gentle broad Mie
-    float phase_shaft = hg_phase(0.84, cos_theta);
-    float phase_broad = hg_phase(0.42, cos_theta);
-    float phase_m = phase_shaft + 0.10 * phase_broad;
+    float phase_shaft = hg_phase(0.62, cos_theta);
+    float phase_broad = hg_phase(0.32, cos_theta);
+    float phase_m = 0.72 * phase_shaft + 0.28 * phase_broad;
     float ign = interleaved_gradient_noise(vec2(gid) + 5.588238 * mod(frame.screen_time_jitter.w, 64.0));
 
     vec3 accum_rgb = vec3(0.0);
     float accum_trans = 1.0;
 
     for (int z = 0; z < vol_size.z; ++z) {
+        imageStore(u_froxel_out, ivec3(gid, z), vec4(max(accum_rgb, vec3(0.0)), clamp(accum_trans, 0.0, 1.0)));
+
         float d_prev = (z == 0) ? 0.0 : slice_dist(float(z));
         float d_mid = slice_dist(float(z) + 0.5);
         float d_next = slice_dist(float(z) + 1.0);
@@ -189,14 +191,12 @@ void main() {
         float sigma_s = density * 0.94;
         float step_trans = exp(-sigma_t * dt);
 
-        vec3 in_scatter = sigma_s * (sun_radiance * phase_m * shadow * mix(2.2, 3.6, low_sun) + ambient_sky * mix(0.18, 0.85, shadow));
+        vec3 in_scatter = sigma_s * (sun_radiance * phase_m * shadow * mix(1.8, 2.4, low_sun) + ambient_sky * mix(0.18, 0.85, shadow));
         vec3 s_int = (sigma_t > 1e-6)
             ? (in_scatter * (1.0 - step_trans) / sigma_t)
             : (in_scatter * dt);
 
         accum_rgb += accum_trans * s_int;
         accum_trans *= step_trans;
-
-        imageStore(u_froxel_out, ivec3(gid, z), vec4(max(accum_rgb, vec3(0.0)), clamp(accum_trans, 0.0, 1.0)));
     }
 }

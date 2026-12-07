@@ -582,8 +582,9 @@ void main() {
         color = mix(color, haze_col, mtn_haze);
     }
 
-    // 8. 3D Froxel Volumetric Fog
-    float froxel_w = clamp(log(max(dist_m, 0.5) * 2.0) / log(4800.0), 0.0, 1.0);
+    // 8. 3D Froxel Volumetric Fog (clamped behind water surface)
+    float froxel_z = 64.0 * log(max(dist_m, 0.5) / 0.5) / log(2400.0 / 0.5);
+    float froxel_w = clamp((max(froxel_z - 1.0, 0.0) + 0.5) / 64.0, 0.5 / 64.0, 63.5 / 64.0);
     vec4 fog = texture(u_froxel_fog, vec3(screen_uv, froxel_w));
     color = color * fog.a + fog.rgb;
 
