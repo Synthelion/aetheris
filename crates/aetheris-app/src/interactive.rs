@@ -41,6 +41,17 @@ const FREECAM_VEL_RESPONSE_HZ: f64 = 14.0;
 const LOOK_SMOOTH_RESPONSE_HZ: f32 = 55.0;
 const MOUSE_DELTA_SPIKE_CLAMP: f64 = 500.0;
 
+fn load_window_icon() -> Option<winit::window::Icon> {
+    const ICON_PNG: &[u8] = include_bytes!("../../../packaging/aetheris.png");
+    let mut decoder = png::Decoder::new(ICON_PNG);
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    buf.truncate(info.buffer_size());
+    winit::window::Icon::from_rgba(buf, info.width, info.height).ok()
+}
+
 fn default_screenshot_path() -> PathBuf {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -590,9 +601,23 @@ impl ApplicationHandler for InteractiveApp {
         if self.window.is_some() {
             return;
         }
-        let attrs = Window::default_attributes()
+        let mut attrs = Window::default_attributes()
             .with_title("Aetheris")
-            .with_inner_size(LogicalSize::new(self.init_width, self.init_height));
+            .with_inner_size(LogicalSize::new(self.init_width, self.init_height))
+            .with_window_icon(load_window_icon());
+        #[cfg(target_os = "linux")]
+        {
+            attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(
+                attrs,
+                "aetheris",
+                "aetheris",
+            );
+            attrs = winit::platform::x11::WindowAttributesExtX11::with_name(
+                attrs,
+                "aetheris",
+                "aetheris",
+            );
+        }
         let window = Arc::new(event_loop.create_window(attrs).expect("create_window failed"));
         let dh = window.display_handle().unwrap().as_raw();
         let wh = window.window_handle().unwrap().as_raw();
@@ -2718,5 +2743,10 @@ mod tests {
             left_rect.max.x < right_rect.min.x,
             "expected no overlap: left={left_rect:?}, right={right_rect:?}"
         );
+    }
+
+    #[test]
+    fn window_icon_decodes_to_valid_rgba() {
+        assert!(load_window_icon().is_some());
     }
 }

@@ -1,11 +1,18 @@
-# Aetheris
+<p align="center">
+  <img src="packaging/aetheris.svg" alt="Aetheris" width="96"/>
+</p>
+<h1 align="center">Aetheris</h1>
 
-[![CI](https://github.com/Advnirr/aetheris/actions/workflows/ci.yml/badge.svg)](https://github.com/Advnirr/aetheris/actions/workflows/ci.yml)
-[![Rust 2024](https://img.shields.io/badge/Rust-2024-orange?logo=rust)](https://www.rust-lang.org/)
-[![Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C?logo=vulkan)](https://www.vulkan.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/Advnirr/aetheris/actions/workflows/ci.yml"><img src="https://github.com/Advnirr/aetheris/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024-orange?logo=rust" alt="Rust 2024"/></a>
+  <a href="https://www.vulkan.org/"><img src="https://img.shields.io/badge/Vulkan-1.3-AC162C?logo=vulkan" alt="Vulkan 1.3"/></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"/></a>
+</p>
 
-Aetheris is a 64-bit Rust and Vulkan 1.3 voxel engine built for multi-kilometer worlds and sandbox editing.
+<p align="center">
+  64-bit Rust and Vulkan 1.3 voxel engine built for multi-kilometer worlds and sandbox editing.
+</p>
 
 <p align="center">
   <img src="docs/screenshots/citadel_overview.jpg" alt="Aetheris Floating Citadel Overview" width="98%"/>
