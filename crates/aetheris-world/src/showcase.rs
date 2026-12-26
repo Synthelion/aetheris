@@ -21,7 +21,8 @@ pub fn generate_showcase_world() -> VoxelWorld {
                 let d = (xf * xf + zf * zf).sqrt();
                 // 8 radial buttress ribs under the disk
                 let angle = zf.atan2(xf);
-                let rib = (angle * 8.0).cos().max(0.0) * 5.5 * (1.0 - (t - 0.5).abs() * 1.4).max(0.0);
+                let rib =
+                    (angle * 8.0).cos().max(0.0) * 5.5 * (1.0 - (t - 0.5).abs() * 1.4).max(0.0);
                 if d <= max_r + rib {
                     let block = if y == 0 {
                         if d > max_r - 3.5 {
@@ -74,12 +75,28 @@ pub fn generate_showcase_world() -> VoxelWorld {
     // 4. Grand Arched Colonnade Pavilion (hollow interior, walkable floor, vaulted stone/slate roof)
     // Placed as a monumental ring & south/west colonnade gallery at r = 28..42
     for &(cx, cz) in &[
-        (-34, -20), (-34, -8), (-34, 4), (-34, 16), (-34, 28),
-        (-22, 28), (-22, 16), (-22, 4), (-22, -8), (-22, -20),
+        (-34, -20),
+        (-34, -8),
+        (-34, 4),
+        (-34, 16),
+        (-34, 28),
+        (-22, 28),
+        (-22, 16),
+        (-22, 4),
+        (-22, -8),
+        (-22, -20),
     ] {
         // Marble pillar shaft
-        world.fill_box([cx - 1, 1, cz - 1], [cx + 1, 13, cz + 1], BlockId::CARVED_MARBLE);
-        world.fill_box([cx - 1, 1, cz - 1], [cx + 1, 2, cz + 1], BlockId::CASTLE_BRICK);
+        world.fill_box(
+            [cx - 1, 1, cz - 1],
+            [cx + 1, 13, cz + 1],
+            BlockId::CARVED_MARBLE,
+        );
+        world.fill_box(
+            [cx - 1, 1, cz - 1],
+            [cx + 1, 2, cz + 1],
+            BlockId::CASTLE_BRICK,
+        );
         world.set_block(cx, 13, cz, BlockId::GOLD_TRIM);
         // Warm lantern bracket facing inward
         let lx = if cx < -28 { cx + 2 } else { cx - 2 };
@@ -99,8 +116,16 @@ pub fn generate_showcase_world() -> VoxelWorld {
                 _ => 0,
             };
             if arch_drop > 0 {
-                world.fill_box([-23, 14 - arch_drop, z], [-21, 13, z], BlockId::CARVED_MARBLE);
-                world.fill_box([-35, 14 - arch_drop, z], [-33, 13, z], BlockId::CARVED_MARBLE);
+                world.fill_box(
+                    [-23, 14 - arch_drop, z],
+                    [-21, 13, z],
+                    BlockId::CARVED_MARBLE,
+                );
+                world.fill_box(
+                    [-35, 14 - arch_drop, z],
+                    [-33, 13, z],
+                    BlockId::CARVED_MARBLE,
+                );
             }
         }
     }
@@ -128,7 +153,11 @@ pub fn generate_showcase_world() -> VoxelWorld {
                     if !is_door {
                         let mat = if y % 8 == 0 {
                             BlockId::GOLD_TRIM
-                        } else if (x.abs() == 16 || z.abs() == 16) && y > 14 && y < 22 && (x + z).abs() % 4 == 0 {
+                        } else if (x.abs() == 16 || z.abs() == 16)
+                            && y > 14
+                            && y < 22
+                            && (x + z).abs() % 4 == 0
+                        {
                             BlockId::GLASS
                         } else {
                             BlockId::CASTLE_BRICK
@@ -188,19 +217,64 @@ pub fn generate_showcase_world() -> VoxelWorld {
 
     // 6. Four Cardinal Watchtowers
     for &(tx, tz) in &[(52_i64, 0_i64), (-52, 0), (0, 52), (0, -52)] {
-        world.fill_box([tx - 5, 1, tz - 5], [tx + 5, 32, tz + 5], BlockId::CASTLE_BRICK);
+        world.fill_box(
+            [tx - 5, 1, tz - 5],
+            [tx + 5, 32, tz + 5],
+            BlockId::CASTLE_BRICK,
+        );
         world.fill_box([tx - 3, 2, tz - 3], [tx + 3, 30, tz + 3], BlockId::AIR);
-        world.fill_box([tx - 6, 33, tz - 6], [tx + 6, 36, tz + 6], BlockId::DARK_SLATE_ROOF);
-        world.fill_box([tx - 3, 37, tz - 3], [tx + 3, 42, tz + 3], BlockId::DARK_SLATE_ROOF);
-        world.fill_box([tx - 1, 43, tz - 1], [tx + 1, 48, tz + 1], BlockId::GOLD_TRIM);
-        world.set_block(tx, 49, tz, BlockId::CRYSTAL_CYAN);
+        // Open the axial passages, with narrow illuminated lancets on each face.
+        if tx != 0 {
+            world.fill_box([tx - 5, 1, -4], [tx + 5, 9, 4], BlockId::AIR);
+        } else {
+            world.fill_box([-3, 1, tz - 5], [3, 9, tz + 5], BlockId::AIR);
+        }
+        for side in [-1, 1] {
+            for corner in [-1, 1] {
+                let (x, z) = (tx + side * 5, tz + corner * 5);
+                world.fill_box([x, 1, z], [x, 33, z], BlockId::CARVED_MARBLE);
+            }
+            for h in [12, 22] {
+                for offset in [-2, 2] {
+                    for (x, z) in [(tx + side * 5, tz + offset), (tx + offset, tz + side * 5)] {
+                        world.fill_box([x, h, z], [x, h + 5, z], BlockId::OBSIDIAN_TRIM);
+                        world.set_block(x, h + 1, z, BlockId::LANTERN_WARM);
+                        world.set_block(x, h - 1, z, BlockId::GOLD_TRIM);
+                    }
+                }
+            }
+            for h in [10, 20, 30] {
+                world.fill_box(
+                    [tx - 5, h, tz + side * 5],
+                    [tx + 5, h, tz + side * 5],
+                    BlockId::CARVED_MARBLE,
+                );
+                world.fill_box(
+                    [tx + side * 5, h, tz - 5],
+                    [tx + side * 5, h, tz + 5],
+                    BlockId::CARVED_MARBLE,
+                );
+            }
+        }
+        for h in 0..14 {
+            let radius = 7 - h / 2;
+            let mat = if h % 6 == 0 {
+                BlockId::GOLD_TRIM
+            } else {
+                BlockId::DARK_SLATE_ROOF
+            };
+            world.fill_box(
+                [tx - radius, 33 + h, tz - radius],
+                [tx + radius, 33 + h, tz + radius],
+                mat,
+            );
+        }
+        world.fill_box([tx, 47, tz], [tx, 49, tz], BlockId::CRYSTAL_CYAN);
     }
 
-    // Decorative cypress/courtyard trees
-    for &(tx, tz) in &[(-44_i64, -40_i64), (44, -40), (44, 38), (-44, 44)] {
-        world.fill_box([tx, 1, tz], [tx, 7, tz], BlockId::TIMBER_PLANK);
-        world.fill_box([tx - 3, 5, tz - 3], [tx + 3, 9, tz + 3], BlockId::LEAVES);
-        world.fill_box([tx - 2, 10, tz - 2], [tx + 2, 12, tz + 2], BlockId::LEAVES);
+    build_gardens(&mut world);
+    for side in [-1, 1] {
+        build_aqueduct(&mut world, side);
     }
 
     // 7. Distant Multi-Kilometer Floating Megastructure Monoliths (for Reverse-Z & Aerial Perspective!)
@@ -211,6 +285,158 @@ pub fn generate_showcase_world() -> VoxelWorld {
 
     world.compact_all();
     world
+}
+
+fn cypress(world: &mut VoxelWorld, x: i64, y: i64, z: i64) {
+    let height = 10 + (x * 17 + z * 31).rem_euclid(7);
+    world.fill_box([x, y, z], [x, y + height - 2, z], BlockId::TIMBER_PLANK);
+    for h in 3..=height {
+        let r = ((height - h) * 3 / height).min(h - 2);
+        for dx in -r..=r {
+            for dz in -r..=r {
+                if dx * dx + dz * dz <= r * r + 1 {
+                    world.set_block(x + dx, y + h, z + dz, BlockId::LEAVES);
+                }
+            }
+        }
+    }
+}
+
+fn build_gardens(world: &mut VoxelWorld) {
+    use BlockId as B;
+    for side in [-1, 1] {
+        for z in [-38, 40] {
+            for x in [25, 33, 41] {
+                let x = x * side;
+                world.fill_box([x - 4, 0, z - 7], [x + 4, 2, z + 7], B::CASTLE_BRICK);
+                world.fill_box([x - 3, 3, z - 6], [x + 3, 3, z + 6], B::GRASS);
+                for dz in [-4, 4] {
+                    cypress(world, x, 4, z + dz);
+                }
+            }
+        }
+        for z in [-42, -30, -18, 18, 30, 42] {
+            cypress(world, side * 18, 1, z);
+            if z.abs() <= 30 {
+                cypress(world, side * 49, 1, z);
+            }
+        }
+        for z in [24, 30, 36, 42] {
+            let x = side * 14;
+            world.fill_box([x, 2, z], [x, 3, z], B::OBSIDIAN_TRIM);
+            world.set_block(x, 4, z, B::LANTERN_WARM);
+        }
+        // Gold-edged pitched roofs over the two galleries.
+        let (x, y, front, back) = if side < 0 {
+            (-28, 18, -25, 33)
+        } else {
+            (33, 16, -21, 21)
+        };
+        world.fill_box([x, y, front], [x, y + 5, back], B::DARK_SLATE_ROOF);
+        for tier in 0..=9 {
+            for edge in [-1, 1] {
+                let e = x + edge * (10 - tier);
+                let material = if tier == 0 {
+                    B::GOLD_TRIM
+                } else {
+                    B::DARK_SLATE_ROOF
+                };
+                world.fill_box(
+                    [e, y + tier / 2, front],
+                    [e, y + tier / 2 + 1, back],
+                    material,
+                );
+            }
+        }
+    }
+}
+
+fn build_aqueduct(world: &mut VoxelWorld, side: i64) {
+    use BlockId as B;
+    let cx = side * 135;
+    for depth in 0..=42 {
+        let radius = 30 - depth * 2 / 3;
+        for dz in -radius..=radius {
+            let dx = ((radius * radius - dz * dz) as f64).sqrt() as i64;
+            let mat = match depth {
+                0 => B::GRASS,
+                1 | 4 => B::CARVED_MARBLE,
+                2 => B::GOLD_TRIM,
+                _ => B::STONE,
+            };
+            world.fill_box([cx - dx, -depth, dz], [cx + dx, -depth, dz], mat);
+        }
+    }
+    // Five spans carry the canal and two footpaths out to the gardens.
+    for i in 0..=60 {
+        let x = side * (58 + i);
+        let offset = (i % 12 - 6).abs();
+        let depth = match offset {
+            6 => 26,
+            5 => 18,
+            4 => 10,
+            3 => 7,
+            _ => 5,
+        };
+        world.fill_box([x, -depth, -5], [x, 0, 5], B::CASTLE_BRICK);
+        world.fill_box([x, 1, -4], [x, 4, 4], B::AIR);
+        world.fill_box([x, 0, -2], [x, 0, 2], B::WATER);
+        for z in [-5, 5] {
+            world.set_block(x, 1, z, B::CARVED_MARBLE);
+            world.set_block(x, -2, z, B::GOLD_TRIM);
+            if offset == 6 {
+                world.set_block(x, 2, z, B::LANTERN_WARM);
+            }
+        }
+    }
+    for z in [-19, 19] {
+        for dx in [-14, -7, 0, 7, 14] {
+            cypress(world, cx + dx, 1, z);
+        }
+    }
+    world.fill_box([cx - 17, 0, -11], [cx + 17, 0, 11], B::CARVED_MARBLE);
+    world.fill_box([cx - 17, 0, -2], [cx + 17, 0, 2], B::WATER);
+    world.fill_box([cx - 15, 0, -9], [cx + 15, 0, 9], B::WATER);
+    world.fill_box([cx - 3, 0, 9], [cx + 3, 0, 30], B::WATER);
+    // A spillway drops into a lower marble cistern rather than ending in midair.
+    for tier in 0..=2 {
+        let z = 30 + tier * 4;
+        let y = -8 * tier;
+        world.fill_box([cx - 3, y - 8, z], [cx + 3, y, z], B::WATER);
+        world.fill_box([cx - 3, y - 8, z], [cx + 3, y - 8, z + 4], B::WATER);
+        world.fill_box(
+            [cx - 5, y - 10, z - 25],
+            [cx + 5, y - 9, z + 5],
+            B::CARVED_MARBLE,
+        );
+        for dx in [-4, 4] {
+            world.fill_box([cx + dx, y - 8, z], [cx + dx, y - 8, z + 4], B::GOLD_TRIM);
+        }
+    }
+    world.fill_box([cx - 8, -27, 34], [cx + 8, -25, 46], B::CASTLE_BRICK);
+    world.fill_box([cx - 8, -24, 36], [cx + 8, -24, 46], B::CARVED_MARBLE);
+    world.fill_box([cx - 6, -24, 38], [cx + 6, -24, 44], B::WATER);
+    // Freestanding stepped arch above a suspended crystal.
+    let top = if side < 0 { 42 } else { 30 };
+    for edge in [-1, 1] {
+        for h in 1..=top {
+            let x = cx + edge * (12 - (h - top + 12).max(0));
+            let mat = if h % 9 == 0 {
+                B::GOLD_TRIM
+            } else {
+                B::CARVED_MARBLE
+            };
+            world.fill_box([x - 2, h, -2], [x + 2, h, 2], mat);
+        }
+    }
+    for h in -7_i64..=7 {
+        let r = (7 - h.abs()) / 2;
+        world.fill_box(
+            [cx - r, top - 16 + h, -r],
+            [cx + r, top - 16 + h, r],
+            B::CRYSTAL_CYAN,
+        );
+    }
 }
 
 fn build_distant_monolith(
@@ -230,13 +456,29 @@ fn build_distant_monolith(
         world.fill_box([cx - r, y0, cz - r], [cx + r, y1, cz + r], BlockId::STONE);
     }
     // Citadel deck & tiered tower
-    world.fill_box([cx - radius, cy, cz - radius], [cx + radius, cy + 4, cz + radius], BlockId::CASTLE_BRICK);
+    world.fill_box(
+        [cx - radius, cy, cz - radius],
+        [cx + radius, cy + 4, cz + radius],
+        BlockId::CASTLE_BRICK,
+    );
     let r2 = (radius * 2) / 3;
-    world.fill_box([cx - r2, cy + 5, cz - r2], [cx + r2, cy + height / 2, cz + r2], BlockId::CARVED_MARBLE);
+    world.fill_box(
+        [cx - r2, cy + 5, cz - r2],
+        [cx + r2, cy + height / 2, cz + r2],
+        BlockId::CARVED_MARBLE,
+    );
     let r3 = radius / 3;
-    world.fill_box([cx - r3, cy + height / 2 + 1, cz - r3], [cx + r3, cy + (height * 4) / 5, cz + r3], BlockId::DARK_SLATE_ROOF);
+    world.fill_box(
+        [cx - r3, cy + height / 2 + 1, cz - r3],
+        [cx + r3, cy + (height * 4) / 5, cz + r3],
+        BlockId::DARK_SLATE_ROOF,
+    );
     let r4 = (radius / 7).max(2);
-    world.fill_box([cx - r4, cy + (height * 4) / 5 + 1, cz - r4], [cx + r4, cy + height, cz + r4], BlockId::CRYSTAL_CYAN);
+    world.fill_box(
+        [cx - r4, cy + (height * 4) / 5 + 1, cz - r4],
+        [cx + r4, cy + height, cz + r4],
+        BlockId::CRYSTAL_CYAN,
+    );
 }
 
 #[cfg(test)]
@@ -247,6 +489,10 @@ mod tests {
     fn showcase_builds_compactly_within_ram_budget() {
         let w = generate_showcase_world();
         let stats = w.stats();
+        assert_eq!(w.get_block(135, -24, 42), BlockId::WATER);
+        assert_eq!(w.get_block(-90, 0, 0), BlockId::WATER);
+        assert_eq!(w.get_block(90, 1, 4), BlockId::AIR);
+        assert_eq!(w.get_block(90, 0, 4), BlockId::CASTLE_BRICK);
         assert!(stats.total_bricks > 50);
         // Should fit easily under 16 MiB
         assert!(stats.brick_ram_bytes < 16 * 1024 * 1024);

@@ -358,7 +358,8 @@ mod tests {
             }
         }
 
-        let children: [Option<&Brick>; 8] = [Some(&child), None, None, None, None, None, None, None];
+        let children: [Option<&Brick>; 8] =
+            [Some(&child), None, None, None, None, None, None, None];
         let parent = downsample_2x2x2_bricks(&children, &registry).expect("non-empty parent");
 
         // High-salience single block survived

@@ -21,7 +21,7 @@ use aetheris_world::{
 use clap::Parser;
 use glam::DVec3;
 use interactive::{run_interactive, sun_dir_from_angles};
-use std::fs::{self, File};
+use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -55,7 +55,11 @@ pub(crate) fn compute_frame_timing_stats(samples: &[f64]) -> FrameTimingStats {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "aetheris", version, about = "64-bit Rust + Vulkan 1.3 voxel engine")]
+#[command(
+    name = "aetheris",
+    version,
+    about = "64-bit Rust + Vulkan 1.3 voxel engine"
+)]
 struct Cli {
     /// Convert a Minecraft Anvil save directory (containing region/*.mca) into a streaming .aeth archive
     #[arg(long)]
@@ -89,7 +93,7 @@ struct Cli {
     #[arg(long)]
     rpc_stdio: bool,
 
-    /// Run headless JSON-RPC 2.0 Agent API over TCP (e.g. 127.0.0.1:7878)
+    /// Run unauthenticated JSON-RPC on loopback only (e.g. 127.0.0.1:7878)
     #[arg(long)]
     rpc_tcp: Option<String>,
 
@@ -164,22 +168,25 @@ fn parse_vec3(s: &str) -> Result<DVec3, String> {
     let x: f64 = parts[0].trim().parse().map_err(|e| format!("bad x: {e}"))?;
     let y: f64 = parts[1].trim().parse().map_err(|e| format!("bad y: {e}"))?;
     let z: f64 = parts[2].trim().parse().map_err(|e| format!("bad z: {e}"))?;
-    Ok(DVec3::new(x, y, z))
+    let pos = DVec3::new(x, y, z);
+    if !pos.is_finite()
+        || aetheris_core::split_block_coord(x.floor() as i64, y.floor() as i64, z.floor() as i64)
+            .is_none()
+    {
+        return Err(format!("coordinate outside world bounds: {s}"));
+    }
+    Ok(pos)
 }
 
-pub(crate) fn save_png(
-    path: &Path,
-    width: u32,
-    height: u32,
-    rgba: &[u8],
-) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
-    }
-    let file = File::create(path).map_err(|e| format!("create png failed: {e}"))?;
-    let writer = BufWriter::new(file);
+pub(crate) fn save_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
+    let file =
+        tempfile::NamedTempFile::new_in(parent).map_err(|e| format!("create png failed: {e}"))?;
+    let writer = BufWriter::new(&file);
     let mut encoder = png::Encoder::new(writer, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
@@ -189,6 +196,11 @@ pub(crate) fn save_png(
     png_writer
         .write_image_data(rgba)
         .map_err(|e| format!("png write_image_data failed: {e}"))?;
+    png_writer
+        .finish()
+        .map_err(|e| format!("finish png failed: {e}"))?;
+    file.persist(path)
+        .map_err(|e| format!("publish png failed: {e}"))?;
     Ok(())
 }
 
@@ -203,7 +215,7 @@ pub(crate) fn generate_flat_sandbox_world() -> AethStreamWorld {
 
 pub(crate) fn default_spawn_pos_for_world(spec: &str, world: &AethStreamWorld) -> DVec3 {
     if spec == "showcase" {
-        DVec3::new(112.0, 56.0, 118.0)
+        DVec3::new(110.0, 77.0, 122.0)
     } else if spec == "flat" || spec == "flat_sandbox" {
         DVec3::new(0.0, 12.0, 36.0)
     } else {
@@ -211,18 +223,30 @@ pub(crate) fn default_spawn_pos_for_world(spec: &str, world: &AethStreamWorld) -
     }
 }
 
+fn builtin_edits_path(name: &str) -> PathBuf {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("output"));
+    data.join("aetheris/edits")
+        .join(format!("{name}.aethdelta"))
+}
+
+fn showcase_world() -> AethStreamWorld {
+    AethStreamWorld::from_voxel_world(
+        generate_showcase_world(),
+        MaterialRegistry::new(),
+        "Floating_Citadel_Showcase",
+    )
+}
+
 pub(crate) fn load_stream_world(spec: &str) -> Result<AethStreamWorld, String> {
     if spec == "showcase" {
-        let reg = MaterialRegistry::new();
-        let w = generate_showcase_world();
-        return Ok(AethStreamWorld::from_voxel_world(
-            w,
-            reg,
-            "Floating_Citadel_Showcase",
-        ));
+        return showcase_world().with_edits(builtin_edits_path("showcase"));
     }
     if spec == "flat" || spec == "flat_sandbox" {
-        return Ok(generate_flat_sandbox_world());
+        return generate_flat_sandbox_world().with_edits(builtin_edits_path("flat"));
     }
 
     let path = Path::new(spec);
@@ -235,29 +259,19 @@ pub(crate) fn load_stream_world(spec: &str) -> Result<AethStreamWorld, String> {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    match ext.as_str() {
-        "litematic" => {
-            let mut reg = MaterialRegistry::new();
-            let (w, _bmin, _bmax) = load_litematic_file(path, &mut reg)?;
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("litematic");
-            Ok(AethStreamWorld::from_voxel_world(w, reg, name))
+    let mut reg = MaterialRegistry::new();
+    let (w, _, _) = match ext.as_str() {
+        "litematic" => load_litematic_file(path, &mut reg)?,
+        "schem" => load_schem_file(path, &mut reg)?,
+        _ => {
+            return Err(format!(
+                "Unsupported world path '{spec}'. Expected 'showcase', 'flat', a .aeth directory, .litematic, or .schem"
+            ));
         }
-        "schem" => {
-            let mut reg = MaterialRegistry::new();
-            let (w, _bmin, _bmax) = load_schem_file(path, &mut reg)?;
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("schem");
-            Ok(AethStreamWorld::from_voxel_world(w, reg, name))
-        }
-        _ => Err(format!(
-            "Unsupported world path '{spec}'. Expected 'showcase', 'flat', a .aeth directory, .litematic, or .schem"
-        )),
-    }
+    };
+    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&ext);
+    AethStreamWorld::from_voxel_world(w, reg, name)
+        .with_edits(path.with_added_extension("aethdelta"))
 }
 
 fn main() -> Result<(), String> {
@@ -296,7 +310,7 @@ fn main() -> Result<(), String> {
         }
     }
 
-    let (world_spec, start_in_menu) = match cli.world.clone() {
+    let (mut world_spec, start_in_menu) = match cli.world.clone() {
         Some(w) => (w, cli.menu),
         None => {
             if !cli.headless && !cli.rpc_stdio && cli.rpc_tcp.is_none() && cli.import_mca.is_none()
@@ -308,7 +322,24 @@ fn main() -> Result<(), String> {
         }
     };
 
-    let mut stream_world = load_stream_world(&world_spec)?;
+    let mut startup_error = None;
+    let mut stream_world = match load_stream_world(&world_spec) {
+        Ok(world) => world,
+        Err(e) if start_in_menu && !cli.headless && !cli.rpc_stdio && cli.rpc_tcp.is_none() => {
+            let msg = format!("Could not open '{world_spec}': {e}");
+            eprintln!("{msg}");
+            startup_error = Some(msg);
+            let failed_showcase = world_spec == "showcase";
+            world_spec = "showcase".into();
+            // Never overwrite a damaged showcase overlay with a fresh world.
+            if failed_showcase {
+                showcase_world()
+            } else {
+                load_stream_world("showcase").unwrap_or_else(|_| showcase_world())
+            }
+        }
+        Err(e) => return Err(e),
+    };
     let default_cam = default_spawn_pos_for_world(&world_spec, &stream_world);
     let cam_pos = match &cli.camera {
         Some(s) => parse_vec3(s)?,
@@ -392,6 +423,7 @@ fn main() -> Result<(), String> {
             cli.resource_pack,
             cli.gpu,
             start_in_menu,
+            startup_error,
         );
     }
 
@@ -411,13 +443,8 @@ fn main() -> Result<(), String> {
     if let Some(exp) = cli.exposure {
         renderer.manual_exposure = exp;
     }
-    let uploaded = renderer.sync_lod_world(
-        &ctx,
-        &mut stream_world,
-        &camera,
-        cli.sse,
-        usize::MAX,
-    )?;
+    let uploaded =
+        renderer.sync_lod_world(&ctx, &mut stream_world, &camera, cli.sse, usize::MAX)?;
     println!(
         "Loaded world '{}' | Resident LOD nodes: {} (uploaded {}) | Cache RAM: {:.1} MiB",
         stream_world.manifest().name,

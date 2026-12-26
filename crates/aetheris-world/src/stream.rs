@@ -313,14 +313,7 @@ impl StreamReader {
         ];
         std::array::from_fn(|i| {
             let (dx, dy, dz) = OFFSETS[i];
-            let nbr = LodCoord::new(
-                coord.level,
-                BrickCoord::new(
-                    coord.coord.0.x + dx,
-                    coord.coord.0.y + dy,
-                    coord.coord.0.z + dz,
-                ),
-            );
+            let nbr = LodCoord::new(coord.level, coord.coord.checked_offset(dx, dy, dz)?);
             self.get_brick(nbr)
         })
     }
@@ -394,6 +387,7 @@ pub struct AethStreamWorld {
     reader: StreamReader,
     dirty_lod_nodes: AHashSet<LodCoord>,
     source_dir: Option<PathBuf>,
+    edits_path: Option<PathBuf>,
     prev_refined: AHashSet<LodCoord>,
 }
 
@@ -415,21 +409,34 @@ impl AethStreamWorld {
             let pack_file = File::open(&pack_path)
                 .map_err(|e| format!("failed to open {}: {e}", pack_path.display()))?;
 
+            let pack_len = pack_file.metadata().map_err(|e| e.to_string())?.len();
+            if entries.len() != manifest.lod_counts[level as usize] {
+                return Err(format!("brick count mismatch in {}", idx_path.display()));
+            }
             let mut map = AHashMap::with_capacity(entries.len());
             for e in entries {
+                if e.len == 0
+                    || e.offset
+                        .checked_add(u64::from(e.len))
+                        .is_none_or(|end| end > pack_len)
+                {
+                    return Err(format!("invalid brick extent in {}", idx_path.display()));
+                }
                 map.insert(e.coord, (e.offset, e.len));
             }
             pack_files.push(pack_file);
             indices.push(map);
         }
 
-        let (octree_children, roots) = build_octree_links(manifest.max_lod, |lvl, coord| {
-            indices
-                .get(lvl as usize)
-                .is_some_and(|m| m.contains_key(&coord))
-        }, |lvl| {
-            indices[lvl as usize].keys().copied().collect()
-        });
+        let (octree_children, roots) = build_octree_links(
+            manifest.max_lod,
+            |lvl, coord| {
+                indices
+                    .get(lvl as usize)
+                    .is_some_and(|m| m.contains_key(&coord))
+            },
+            |lvl| indices[lvl as usize].keys().copied().collect(),
+        );
         let roots_set: AHashSet<LodCoord> = roots.iter().copied().collect();
 
         let reader = StreamReader {
@@ -454,27 +461,34 @@ impl AethStreamWorld {
             edit_epoch: Arc::new(AtomicU64::new(0)),
         };
 
-        let mut world = Self {
+        let world = Self {
             reader,
             dirty_lod_nodes: AHashSet::new(),
             source_dir: Some(dir.to_path_buf()),
+            edits_path: None,
             prev_refined: AHashSet::new(),
         };
 
-        let delta_path = dir.join("edits.aethdelta");
-        if delta_path.exists() {
-            world.load_edits_from(&delta_path)?;
-        }
+        world.with_edits(dir.join("edits.aethdelta"))
+    }
 
-        Ok(world)
+    pub fn with_edits(mut self, path: PathBuf) -> Result<Self, String> {
+        if path
+            .try_exists()
+            .map_err(|e| format!("check {}: {e}", path.display()))?
+        {
+            self.load_edits_from(&path)?;
+        }
+        self.edits_path = Some(path);
+        Ok(self)
+    }
+
+    pub fn edits_path(&self) -> Option<&Path> {
+        self.edits_path.as_deref()
     }
 
     /// Wrap an in-memory `VoxelWorld` and build `LOD1..LOD5` in memory.
-    pub fn from_voxel_world(
-        world: VoxelWorld,
-        registry: MaterialRegistry,
-        name: &str,
-    ) -> Self {
+    pub fn from_voxel_world(world: VoxelWorld, registry: MaterialRegistry, name: &str) -> Self {
         let mut levels: Vec<AHashMap<BrickCoord, Arc<Brick>>> = vec![AHashMap::new(); 6];
         let mut bounds_min = [i64::MAX; 3];
         let mut bounds_max = [i64::MIN; 3];
@@ -559,7 +573,11 @@ impl AethStreamWorld {
 
         let (octree_children, roots) = build_octree_links(
             manifest.max_lod,
-            |lvl, coord| levels.get(lvl as usize).is_some_and(|m| m.contains_key(&coord)),
+            |lvl, coord| {
+                levels
+                    .get(lvl as usize)
+                    .is_some_and(|m| m.contains_key(&coord))
+            },
             |lvl| levels[lvl as usize].keys().copied().collect(),
         );
         let roots_set: AHashSet<LodCoord> = roots.iter().copied().collect();
@@ -587,6 +605,7 @@ impl AethStreamWorld {
             reader,
             dirty_lod_nodes: AHashSet::new(),
             source_dir: None,
+            edits_path: None,
             prev_refined: AHashSet::new(),
         }
     }
@@ -633,7 +652,9 @@ impl AethStreamWorld {
 
     /// Read a single `LOD0` voxel at 64-bit world block coordinates.
     pub fn get_block(&mut self, x: i64, y: i64, z: i64) -> BlockId {
-        let (bc, [lx, ly, lz]) = split_block_coord(x, y, z);
+        let Some((bc, [lx, ly, lz])) = split_block_coord(x, y, z) else {
+            return BlockId::AIR;
+        };
         self.get_brick(LodCoord::new(0, bc))
             .map_or(BlockId::AIR, |b| b.get(lx, ly, lz))
     }
@@ -663,7 +684,9 @@ impl AethStreamWorld {
         type BrickEditList = Vec<([i64; 3], [usize; 3], BlockId)>;
         let mut by_brick: AHashMap<BrickCoord, BrickEditList> = AHashMap::new();
         for &(pos, new_id) in changes {
-            let (bc, local) = split_block_coord(pos[0], pos[1], pos[2]);
+            let Some((bc, local)) = split_block_coord(pos[0], pos[1], pos[2]) else {
+                return Vec::new();
+            };
             by_brick.entry(bc).or_default().push((pos, local, new_id));
         }
 
@@ -693,23 +716,17 @@ impl AethStreamWorld {
                 applied.push((pos, old_id, new_id));
                 brick_modified = true;
 
-                if lx == 0 {
-                    boundary_neighbors.insert(BrickCoord::new(bc.0.x - 1, bc.0.y, bc.0.z));
-                }
-                if lx == 31 {
-                    boundary_neighbors.insert(BrickCoord::new(bc.0.x + 1, bc.0.y, bc.0.z));
-                }
-                if ly == 0 {
-                    boundary_neighbors.insert(BrickCoord::new(bc.0.x, bc.0.y - 1, bc.0.z));
-                }
-                if ly == 31 {
-                    boundary_neighbors.insert(BrickCoord::new(bc.0.x, bc.0.y + 1, bc.0.z));
-                }
-                if lz == 0 {
-                    boundary_neighbors.insert(BrickCoord::new(bc.0.x, bc.0.y, bc.0.z - 1));
-                }
-                if lz == 31 {
-                    boundary_neighbors.insert(BrickCoord::new(bc.0.x, bc.0.y, bc.0.z + 1));
+                for (boundary, dx, dy, dz) in [
+                    (lx == 0, -1, 0, 0),
+                    (lx == 31, 1, 0, 0),
+                    (ly == 0, 0, -1, 0),
+                    (ly == 31, 0, 1, 0),
+                    (lz == 0, 0, 0, -1),
+                    (lz == 31, 0, 0, 1),
+                ] {
+                    if boundary && let Some(nbr) = bc.checked_offset(dx, dy, dz) {
+                        boundary_neighbors.insert(nbr);
+                    }
                 }
             }
 
@@ -738,8 +755,20 @@ impl AethStreamWorld {
     ) -> Vec<([i64; 3], BlockId, BlockId)> {
         let lo = [min[0].min(max[0]), min[1].min(max[1]), min[2].min(max[2])];
         let hi = [min[0].max(max[0]), min[1].max(max[1]), min[2].max(max[2])];
-        let count = ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1)) as usize;
-        let mut edits = Vec::with_capacity(count);
+        if split_block_coord(lo[0], lo[1], lo[2]).is_none()
+            || split_block_coord(hi[0], hi[1], hi[2]).is_none()
+        {
+            return Vec::new();
+        }
+        let Some(count) =
+            (0..3).try_fold(1usize, |n, i| n.checked_mul((hi[i] - lo[i] + 1) as usize))
+        else {
+            return Vec::new();
+        };
+        let mut edits = Vec::new();
+        if edits.try_reserve_exact(count).is_err() {
+            return Vec::new();
+        }
         for y in lo[1]..=hi[1] {
             for z in lo[2]..=hi[2] {
                 for x in lo[0]..=hi[0] {
@@ -786,16 +815,14 @@ impl AethStreamWorld {
         drop(overlay);
         entries.sort_unstable_by_key(|(lvl, c, _)| (*lvl, c.0.y, c.0.z, c.0.x));
 
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed creating dir {}: {e}", parent.display()))?;
-        }
-
-        let file = File::create(path)
-            .map_err(|e| format!("failed creating {}: {e}", path.display()))?;
-        let mut writer = BufWriter::new(file);
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+        let file = tempfile::NamedTempFile::new_in(parent)
+            .map_err(|e| format!("stage {}: {e}", path.display()))?;
+        let mut writer = BufWriter::new(&file);
 
         writer
             .write_all(AETHDELTA_MAGIC)
@@ -830,14 +857,23 @@ impl AethStreamWorld {
         writer
             .flush()
             .map_err(|e| format!("failed flushing {}: {e}", path.display()))?;
+        drop(writer);
+        file.as_file()
+            .sync_all()
+            .map_err(|e| format!("sync {}: {e}", path.display()))?;
+        file.persist(path)
+            .map_err(|e| format!("replace {}: {e}", path.display()))?;
+        #[cfg(unix)]
+        File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| format!("sync {}: {e}", parent.display()))?;
         Ok(entries.len())
     }
 
     /// Load an `.aethdelta` overlay file, restoring edited bricks, updating octree
     /// reachability links, and marking all affected nodes dirty.
     pub fn load_edits_from(&mut self, path: &Path) -> Result<usize, String> {
-        let data =
-            fs::read(path).map_err(|e| format!("failed reading {}: {e}", path.display()))?;
+        let data = fs::read(path).map_err(|e| format!("failed reading {}: {e}", path.display()))?;
         if data.len() < 12 {
             return Err(format!("truncated .aethdelta header in {}", path.display()));
         }
@@ -846,6 +882,9 @@ impl AethStreamWorld {
         }
         let count = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
         let mut cursor = 12usize;
+        if count > (data.len() - 12) / 17 {
+            return Err(format!("invalid entry count in {}", path.display()));
+        }
         let mut decoded = Vec::with_capacity(count);
 
         for idx in 0..count {
@@ -1039,8 +1078,8 @@ impl AethStreamWorld {
         let mut heap: BinaryHeap<(OrderedF64, LodCoord)> = BinaryHeap::new();
         let mut new_refined: AHashSet<LodCoord> = AHashSet::new();
 
-        let proj_scale = (height_px.max(1) as f64)
-            / (2.0 * (0.5 * fov_y_rad as f64).tan().max(1e-4));
+        let proj_scale =
+            (height_px.max(1) as f64) / (2.0 * (0.5 * fov_y_rad as f64).tan().max(1e-4));
 
         {
             let overlay = self.reader.overlay.read().unwrap();
@@ -1737,6 +1776,47 @@ mod tests {
     }
 
     #[test]
+    fn grid_edges_do_not_wrap_or_partially_apply_edits() {
+        let mut world =
+            AethStreamWorld::from_voxel_world(VoxelWorld::new(), MaterialRegistry::new(), "edge");
+        let min = i64::from(i32::MIN) * 32;
+        let max = i64::from(i32::MAX) * 32 + 31;
+        for x in [min, max] {
+            world.set_block(x, x, x, BlockId::STONE);
+            assert_eq!(world.get_block(x, x, x), BlockId::STONE);
+        }
+        let changes = world.apply_block_edits(&[
+            ([0, 0, 0], BlockId::STONE),
+            ([max + 1, min, min], BlockId::AIR),
+        ]);
+        assert!(changes.is_empty());
+        assert_eq!(world.get_block(0, 0, 0), BlockId::AIR);
+        assert_eq!(world.get_block(min, min, min), BlockId::STONE);
+        assert_eq!(world.get_block(min - 1, max, max), BlockId::AIR);
+    }
+
+    #[test]
+    fn memory_world_reopens_its_own_atomic_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flat.aethdelta");
+        let open = || {
+            AethStreamWorld::from_voxel_world(VoxelWorld::new(), MaterialRegistry::new(), "flat")
+                .with_edits(path.clone())
+                .unwrap()
+        };
+        let mut world = open();
+        world.set_block(1, 4, 2, BlockId::GOLD_TRIM);
+        world.save_edits_to(world.edits_path().unwrap()).unwrap();
+        let previous = dir.path().join("previous");
+        fs::hard_link(&path, &previous).unwrap();
+        world.set_block(1, 4, 2, BlockId::STONE);
+        world.save_edits_to(&path).unwrap();
+        assert_eq!(open().get_block(1, 4, 2), BlockId::STONE);
+        world.load_edits_from(&previous).unwrap();
+        assert_eq!(world.get_block(1, 4, 2), BlockId::GOLD_TRIM);
+    }
+
+    #[test]
     fn aethdelta_save_and_load_roundtrip_including_open_autoload() {
         let mut world = VoxelWorld::new();
         world.fill_box([0, 0, 0], [15, 15, 15], BlockId::CASTLE_BRICK);
@@ -1820,18 +1900,42 @@ mod tests {
         assert_eq!(stream.resolve_block_id("0"), Some(BlockId::AIR));
         assert_eq!(stream.resolve_block_id("2"), Some(BlockId::CASTLE_BRICK));
         assert_eq!(stream.resolve_block_id("9999"), None);
-        assert_eq!(stream.resolve_block_id("minecraft:stone"), Some(BlockId::STONE));
+        assert_eq!(
+            stream.resolve_block_id("minecraft:stone"),
+            Some(BlockId::STONE)
+        );
         assert_eq!(stream.resolve_block_id("cobble"), Some(BlockId::STONE));
-        assert_eq!(stream.resolve_block_id("stone_brick"), Some(BlockId::CASTLE_BRICK));
-        assert_eq!(stream.resolve_block_id("bricks"), Some(BlockId::CASTLE_BRICK));
-        assert_eq!(stream.resolve_block_id("marble"), Some(BlockId::CARVED_MARBLE));
-        assert_eq!(stream.resolve_block_id("quartz"), Some(BlockId::CARVED_MARBLE));
+        assert_eq!(
+            stream.resolve_block_id("stone_brick"),
+            Some(BlockId::CASTLE_BRICK)
+        );
+        assert_eq!(
+            stream.resolve_block_id("bricks"),
+            Some(BlockId::CASTLE_BRICK)
+        );
+        assert_eq!(
+            stream.resolve_block_id("marble"),
+            Some(BlockId::CARVED_MARBLE)
+        );
+        assert_eq!(
+            stream.resolve_block_id("quartz"),
+            Some(BlockId::CARVED_MARBLE)
+        );
         assert_eq!(stream.resolve_block_id("gold"), Some(BlockId::GOLD_TRIM));
-        assert_eq!(stream.resolve_block_id("sea_lantern"), Some(BlockId::CRYSTAL_CYAN));
-        assert_eq!(stream.resolve_block_id("glowstone"), Some(BlockId::LANTERN_WARM));
+        assert_eq!(
+            stream.resolve_block_id("sea_lantern"),
+            Some(BlockId::CRYSTAL_CYAN)
+        );
+        assert_eq!(
+            stream.resolve_block_id("glowstone"),
+            Some(BlockId::LANTERN_WARM)
+        );
         assert_eq!(stream.resolve_block_id("water"), Some(BlockId::WATER));
         assert_eq!(stream.resolve_block_id("air"), Some(BlockId::AIR));
-        assert_eq!(stream.resolve_block_id("oak_planks"), Some(BlockId::TIMBER_PLANK));
+        assert_eq!(
+            stream.resolve_block_id("oak_planks"),
+            Some(BlockId::TIMBER_PLANK)
+        );
         assert_eq!(stream.resolve_block_id("wood"), Some(BlockId::TIMBER_PLANK));
         assert_eq!(stream.resolve_block_id("grass"), Some(BlockId::GRASS));
         assert_eq!(stream.resolve_block_id("glass"), Some(BlockId::GLASS));

@@ -22,6 +22,14 @@ impl BrickCoord {
         Self(IVec3::new(x, y, z))
     }
 
+    pub fn checked_offset(self, dx: i32, dy: i32, dz: i32) -> Option<Self> {
+        Some(Self::new(
+            self.0.x.checked_add(dx)?,
+            self.0.y.checked_add(dy)?,
+            self.0.z.checked_add(dz)?,
+        ))
+    }
+
     /// World-space origin `(x, y, z)` of this brick in double precision.
     #[inline]
     pub fn world_origin(self) -> DVec3 {
@@ -56,14 +64,14 @@ impl WorldPos {
 
 /// Split an integer `i64` block coordinate into `(BrickCoord, local_xyz in 0..32)`.
 #[inline]
-pub fn split_block_coord(x: i64, y: i64, z: i64) -> (BrickCoord, [usize; 3]) {
-    let bx = x.div_euclid(BRICK_SIZE_I64) as i32;
-    let by = y.div_euclid(BRICK_SIZE_I64) as i32;
-    let bz = z.div_euclid(BRICK_SIZE_I64) as i32;
+pub fn split_block_coord(x: i64, y: i64, z: i64) -> Option<(BrickCoord, [usize; 3])> {
+    let bx = i32::try_from(x.div_euclid(BRICK_SIZE_I64)).ok()?;
+    let by = i32::try_from(y.div_euclid(BRICK_SIZE_I64)).ok()?;
+    let bz = i32::try_from(z.div_euclid(BRICK_SIZE_I64)).ok()?;
     let lx = x.rem_euclid(BRICK_SIZE_I64) as usize;
     let ly = y.rem_euclid(BRICK_SIZE_I64) as usize;
     let lz = z.rem_euclid(BRICK_SIZE_I64) as usize;
-    (BrickCoord::new(bx, by, bz), [lx, ly, lz])
+    Some((BrickCoord::new(bx, by, bz), [lx, ly, lz]))
 }
 
 /// Convert a double-precision world origin to camera-relative `f32` coordinates
@@ -94,7 +102,7 @@ mod tests {
 
     #[test]
     fn split_negative_coords_correctly() {
-        let (b, l) = split_block_coord(-1, -33, 32);
+        let (b, l) = split_block_coord(-1, -33, 32).unwrap();
         assert_eq!(b, BrickCoord::new(-1, -2, 1));
         assert_eq!(l, [31, 31, 0]);
     }

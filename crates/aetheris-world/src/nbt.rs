@@ -4,7 +4,9 @@ use ahash::AHashMap;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use std::io::Read;
 
-const MAX_NBT_DEPTH: usize = 512;
+const MAX_NBT_DEPTH: usize = 128;
+const MAX_NBT_BYTES: usize = 128 * 1024 * 1024;
+const MAX_NBT_TAGS: usize = 1_000_000;
 
 /// NBT tag IDs (`TAG_End = 0 .. TAG_Long_Array = 12`).
 const TAG_END: u8 = 0;
@@ -142,6 +144,9 @@ impl NbtValue {
 
 /// Parse an uncompressed big-endian Java NBT stream, returning `(root_name, root_value)`.
 pub fn parse_nbt(bytes: &[u8]) -> Result<(String, NbtValue), String> {
+    if bytes.len() > MAX_NBT_BYTES {
+        return Err("NBT exceeds 128 MiB".into());
+    }
     let mut reader = Cursor::new(bytes);
     let root_tag = reader.read_u8()?;
     if root_tag == TAG_END {
@@ -154,33 +159,40 @@ pub fn parse_nbt(bytes: &[u8]) -> Result<(String, NbtValue), String> {
 
 /// Decompress gzip-encoded bytes and parse Java NBT.
 pub fn parse_gzip_nbt(bytes: &[u8]) -> Result<(String, NbtValue), String> {
-    let mut decoder = GzDecoder::new(bytes);
-    let mut decompressed = Vec::new();
-    decoder
-        .read_to_end(&mut decompressed)
-        .map_err(|e| format!("gzip decompress failed: {e}"))?;
-    parse_nbt(&decompressed)
+    parse_compressed(GzDecoder::new(bytes), MAX_NBT_BYTES)
 }
 
 /// Decompress zlib-encoded bytes and parse Java NBT.
 pub fn parse_zlib_nbt(bytes: &[u8]) -> Result<(String, NbtValue), String> {
-    let mut decoder = ZlibDecoder::new(bytes);
-    let mut decompressed = Vec::new();
-    decoder
-        .read_to_end(&mut decompressed)
-        .map_err(|e| format!("zlib decompress failed: {e}"))?;
-    parse_nbt(&decompressed)
+    parse_compressed(ZlibDecoder::new(bytes), MAX_NBT_BYTES)
+}
+
+fn parse_compressed(reader: impl Read, limit: usize) -> Result<(String, NbtValue), String> {
+    let mut data = Vec::new();
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("NBT decompression failed: {e}"))?;
+    if data.len() > limit {
+        return Err(format!("decompressed NBT exceeds {limit} bytes"));
+    }
+    parse_nbt(&data)
 }
 
 struct Cursor<'a> {
     data: &'a [u8],
     pos: usize,
+    tags_left: usize,
 }
 
 impl<'a> Cursor<'a> {
     #[inline]
     fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0 }
+        Self {
+            data,
+            pos: 0,
+            tags_left: MAX_NBT_TAGS,
+        }
     }
 
     #[inline]
@@ -280,6 +292,10 @@ impl<'a> Cursor<'a> {
     }
 
     fn read_payload(&mut self, tag: u8, depth: usize) -> Result<NbtValue, String> {
+        self.tags_left = self
+            .tags_left
+            .checked_sub(1)
+            .ok_or("NBT tag budget exceeded")?;
         if depth > MAX_NBT_DEPTH {
             return Err("NBT recursion depth exceeded".into());
         }
@@ -312,7 +328,10 @@ impl<'a> Cursor<'a> {
                         self.remaining()
                     ));
                 }
-                let mut items = Vec::with_capacity(len);
+                if len > self.tags_left {
+                    return Err("NBT tag budget exceeded".into());
+                }
+                let mut items = Vec::with_capacity(len.min(4096));
                 for _ in 0..len {
                     items.push(self.read_payload(elem_tag, depth + 1)?);
                 }
@@ -457,6 +476,16 @@ mod tests {
             val.get("longs").and_then(|v| v.as_long_array()),
             Some(&[-1i64, 0x0123_4567_89AB_CDEF][..])
         );
+    }
+
+    #[test]
+    fn decoded_bytes_and_tag_counts_are_bounded() {
+        let data = [TAG_COMPOUND, 0, 0, TAG_END];
+        assert!(parse_compressed(&data[..], 4).is_ok());
+        assert!(parse_compressed(&data[..], 3).is_err());
+        let mut list = Cursor::new(&[TAG_BYTE, 0, 0, 0, 2, 1, 2]);
+        list.tags_left = 2;
+        assert!(list.read_payload(TAG_LIST, 0).is_err());
     }
 
     #[test]

@@ -147,6 +147,54 @@ pub(crate) fn compute_world_orbit_pose(manifest: &AethManifest, angle_rad: f64) 
     (eye, center)
 }
 
+fn builtin_bookmarks(spec: &str) -> Vec<WorldBookmark> {
+    if spec != "showcase" {
+        return Vec::new();
+    }
+    [
+        (
+            "Reflecting Court",
+            "Pool and south entrance",
+            [17., 11., 45.],
+            [-9., 9., 17.],
+        ),
+        (
+            "West Gallery",
+            "Marble arcade and lanterns",
+            [-28., 5., 26.],
+            [-26., 6., -16.],
+        ),
+        (
+            "Crystal Hall",
+            "Inside the central spire",
+            [7., 5., 10.],
+            [0., 9., 0.],
+        ),
+        (
+            "Eastern Falls",
+            "Aqueduct and suspended crystal",
+            [96., 16., 54.],
+            [126., 4., 0.],
+        ),
+        (
+            "High Gardens",
+            "Both islands from the south",
+            [0., 78., 209.],
+            [0., 22., 0.],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, subtitle, pos, target)| WorldBookmark {
+        name: name.into(),
+        subtitle: subtitle.into(),
+        tag: "Showcase".into(),
+        pos,
+        target,
+        default_mode: "Freecam".into(),
+    })
+    .collect()
+}
+
 fn build_world_spawn_bookmark(world_spec: &str, world: &AethStreamWorld) -> WorldBookmark {
     let manifest = world.manifest();
     let pos = default_spawn_pos_for_world(world_spec, world);
@@ -162,7 +210,9 @@ fn build_world_spawn_bookmark(world_spec: &str, world: &AethStreamWorld) -> Worl
     );
     let center = 0.5 * (bmin + bmax);
     let horiz_dist = ((pos.x - center.x).powi(2) + (pos.z - center.z).powi(2)).sqrt();
-    let target = if horiz_dist > 8.0 {
+    let target = if world_spec == "showcase" {
+        [0.0, 36.0, 0.0]
+    } else if horiz_dist > 8.0 {
         [center.x, pos.y - 3.0, center.z]
     } else {
         [pos.x, pos.y - 2.0, pos.z - 40.0]
@@ -180,24 +230,6 @@ fn build_world_spawn_bookmark(world_spec: &str, world: &AethStreamWorld) -> Worl
         target,
         default_mode: default_mode.to_string(),
     }
-}
-
-pub fn default_edits_delta_path() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
-        && !xdg.trim().is_empty()
-    {
-        return PathBuf::from(xdg).join("aetheris").join("edits.aethdelta");
-    }
-    if let Ok(home) = std::env::var("HOME")
-        && !home.trim().is_empty()
-    {
-        return PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join("aetheris")
-            .join("edits.aethdelta");
-    }
-    PathBuf::from("output/edits.aethdelta")
 }
 
 /// Candidate world directories searched globally and locally in priority order:
@@ -262,9 +294,12 @@ fn scan_available_worlds() -> Vec<String> {
                     dir_aeth.push(path.to_string_lossy().into_owned());
                 }
             } else if path.is_file() {
-                let is_schem = path.extension().and_then(|s| s.to_str()).is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("litematic") || ext.eq_ignore_ascii_case("schem")
-                });
+                let is_schem = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("litematic") || ext.eq_ignore_ascii_case("schem")
+                    });
                 if is_schem && seen_canon.insert(canon) {
                     dir_schems.push(path.to_string_lossy().into_owned());
                 }
@@ -317,12 +352,18 @@ pub fn find_default_world() -> String {
 fn build_default_hotbar(world: &AethStreamWorld) -> [BlockId; 9] {
     let specs: [(&[&str], BlockId); 9] = [
         (&["stone", "smooth_stone"], BlockId::STONE),
-        (&["cobblestone", "mossy_stone", "stone"], BlockId::MOSSY_STONE),
+        (
+            &["cobblestone", "mossy_stone", "stone"],
+            BlockId::MOSSY_STONE,
+        ),
         (
             &["stone_bricks", "stone_brick", "castle_brick"],
             BlockId::CASTLE_BRICK,
         ),
-        (&["quartz", "marble", "carved_marble"], BlockId::CARVED_MARBLE),
+        (
+            &["quartz", "marble", "carved_marble"],
+            BlockId::CARVED_MARBLE,
+        ),
         (
             &["oak_planks", "wood_planks", "timber_plank"],
             BlockId::TIMBER_PLANK,
@@ -394,6 +435,7 @@ pub fn run_interactive(
     resource_pack: Option<PathBuf>,
     gpu_filter: Option<String>,
     start_in_menu: bool,
+    startup_error: Option<String>,
 ) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| format!("EventLoop::new failed: {e}"))?;
     event_loop.set_control_flow(ControlFlow::Poll);
@@ -413,7 +455,7 @@ pub fn run_interactive(
             Ok(bms) => (bms, None),
             Err(e) => (Vec::new(), Some(e)),
         },
-        None => (Vec::new(), None),
+        None => (builtin_bookmarks(&world_spec), None),
     };
 
     let menu_state = MenuState {
@@ -432,6 +474,8 @@ pub fn run_interactive(
     };
 
     let mut app = InteractiveApp {
+        saved_epoch: stream_world.edit_epoch(),
+        confirm_leave: None,
         stream_world,
         world_spec,
         available_worlds,
@@ -495,7 +539,7 @@ pub fn run_interactive(
         clipboard: None,
         last_target_hit: None,
         builder_status: None,
-        menu_status: initial_menu_status,
+        menu_status: startup_error.or(initial_menu_status),
         show_palette: false,
         palette_filter: String::new(),
         pending_world_load: None,
@@ -514,7 +558,14 @@ pub fn run_interactive(
 
 type McaImportResult = (String, Result<AethManifest, String>);
 
+enum LeaveWorld {
+    Quit,
+    Load(String, Option<ControlMode>),
+}
+
 struct InteractiveApp {
+    saved_epoch: u64,
+    confirm_leave: Option<LeaveWorld>,
     stream_world: AethStreamWorld,
     world_spec: String,
     available_worlds: Vec<String>,
@@ -608,25 +659,25 @@ impl ApplicationHandler for InteractiveApp {
         #[cfg(target_os = "linux")]
         {
             attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-                attrs,
-                "aetheris",
-                "aetheris",
+                attrs, "aetheris", "aetheris",
             );
             attrs = winit::platform::x11::WindowAttributesExtX11::with_name(
-                attrs,
-                "aetheris",
-                "aetheris",
+                attrs, "aetheris", "aetheris",
             );
         }
-        let window = Arc::new(event_loop.create_window(attrs).expect("create_window failed"));
+        let window = Arc::new(
+            event_loop
+                .create_window(attrs)
+                .expect("create_window failed"),
+        );
         let dh = window.display_handle().unwrap().as_raw();
         let wh = window.window_handle().unwrap().as_raw();
 
         let ctx = VkContext::new_windowed_with_gpu(dh, wh, self.gpu_filter.as_deref())
             .expect("VkContext::new_windowed_with_gpu failed");
         let size = window.inner_size();
-        let swapchain =
-            VkSwapchain::new(&ctx, size.width.max(1), size.height.max(1)).expect("swapchain failed");
+        let swapchain = VkSwapchain::new(&ctx, size.width.max(1), size.height.max(1))
+            .expect("swapchain failed");
         let mut renderer = AetherisRenderer::new(
             &ctx,
             swapchain.extent.width,
@@ -644,7 +695,7 @@ impl ApplicationHandler for InteractiveApp {
         renderer.manual_exposure = self.manual_exposure;
 
         if self.is_orbiting() {
-            let (eye, target) = compute_world_orbit_pose(self.stream_world.manifest(), 0.0);
+            let (eye, target) = self.title_pose(0.0);
             self.camera.look_at(eye, target);
         }
 
@@ -698,9 +749,7 @@ impl ApplicationHandler for InteractiveApp {
             WindowEvent::CursorLeft { .. } => {
                 self.last_cursor_pos = None;
             }
-            WindowEvent::KeyboardInput { event: ke, .. }
-                if ke.state == ElementState::Released =>
-            {
+            WindowEvent::KeyboardInput { event: ke, .. } if ke.state == ElementState::Released => {
                 if let PhysicalKey::Code(code) = ke.physical_key {
                     self.keys.remove(&code);
                 }
@@ -738,11 +787,15 @@ impl ApplicationHandler for InteractiveApp {
             false
         };
 
+        if matches!(event, WindowEvent::CloseRequested) {
+            self.request_leave(LeaveWorld::Quit);
+            if self.should_quit {
+                event_loop.exit();
+            }
+            return;
+        }
         if consumed_by_egui {
             match event {
-                WindowEvent::CloseRequested => {
-                    event_loop.exit();
-                }
                 WindowEvent::Resized(new_size) => {
                     self.handle_resize(new_size.width, new_size.height);
                 }
@@ -755,12 +808,11 @@ impl ApplicationHandler for InteractiveApp {
                         event_loop.exit();
                     }
                 }
-                WindowEvent::KeyboardInput {
-                    event: ref ke, ..
-                } if ke.state == ElementState::Pressed
-                    && !ke.repeat
-                    && matches!(ke.physical_key, PhysicalKey::Code(KeyCode::Escape))
-                    && !self.egui_ctx.wants_keyboard_input() =>
+                WindowEvent::KeyboardInput { event: ref ke, .. }
+                    if ke.state == ElementState::Pressed
+                        && !ke.repeat
+                        && matches!(ke.physical_key, PhysicalKey::Code(KeyCode::Escape))
+                        && !self.egui_ctx.wants_keyboard_input() =>
                 {
                     self.handle_escape();
                 }
@@ -770,9 +822,6 @@ impl ApplicationHandler for InteractiveApp {
         }
 
         match event {
-            WindowEvent::CloseRequested => {
-                event_loop.exit();
-            }
             WindowEvent::Resized(new_size) => {
                 self.handle_resize(new_size.width, new_size.height);
             }
@@ -841,8 +890,8 @@ impl ApplicationHandler for InteractiveApp {
             return;
         }
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
-            let allow_look = self.cursor_locked
-                || (self.rmb_down && self.control_mode != ControlMode::Builder);
+            let allow_look =
+                self.cursor_locked || (self.rmb_down && self.control_mode != ControlMode::Builder);
             if !allow_look || !dx.is_finite() || !dy.is_finite() {
                 return;
             }
@@ -892,12 +941,24 @@ impl InteractiveApp {
         self.is_title_screen && !self.is_pause
     }
 
+    fn title_pose(&self, angle: f64) -> (DVec3, DVec3) {
+        if self.world_spec != "showcase" {
+            return compute_world_orbit_pose(self.stream_world.manifest(), angle);
+        }
+        // Keep the citadel clear of the left dock. Distant LOD landmarks skew the world bounds.
+        let (s, c) = (0.32 + angle.sin() * 0.48).sin_cos();
+        let eye = DVec3::new(175.0 * s, 65.0 + angle.sin() * 9.0, 175.0 * c);
+        let target = DVec3::new(-48.0 * c, 31.0, 48.0 * s);
+        (eye, target)
+    }
+
     fn sync_sky_zones_hook(ren: &mut AetherisRenderer, enabled: bool) {
         ren.enable_sky_zones = enabled;
     }
 
     fn handle_resize(&mut self, width: u32, height: u32) {
-        if width > 0 && height > 0
+        if width > 0
+            && height > 0
             && let (Some(ctx), Some(sc), Some(ren)) =
                 (&self.ctx, &mut self.swapchain, &mut self.renderer)
             && (sc.extent.width != width || sc.extent.height != height)
@@ -965,6 +1026,9 @@ impl InteractiveApp {
     }
 
     fn handle_escape(&mut self) {
+        if self.confirm_leave.take().is_some() {
+            return;
+        }
         if self.is_playing() {
             self.is_pause = true;
             self.is_title_screen = false;
@@ -1002,25 +1066,47 @@ impl InteractiveApp {
         self.keys.contains(&KeyCode::ControlLeft) || self.keys.contains(&KeyCode::ControlRight)
     }
 
-    fn save_edits(&mut self) {
-        let target = self
-            .stream_world
-            .source_dir()
-            .map(|d| d.join("edits.aethdelta"))
-            .unwrap_or_else(default_edits_delta_path);
-        if let Some(parent) = target.parent() {
-            let _ = fs::create_dir_all(parent);
+    fn request_leave(&mut self, action: LeaveWorld) {
+        if self.stream_world.edit_epoch() == self.saved_epoch {
+            self.leave_world(action);
+        } else if self.confirm_leave.is_none() {
+            if self.is_playing() {
+                self.handle_escape();
+            }
+            self.menu_status = None;
+            self.confirm_leave = Some(action);
         }
-        match self.stream_world.save_edits_to(&target) {
+    }
+
+    fn leave_world(&mut self, action: LeaveWorld) {
+        match action {
+            LeaveWorld::Quit => self.should_quit = true,
+            LeaveWorld::Load(spec, mode) => {
+                self.pending_world_load = Some(spec);
+                self.pending_enter_mode = mode;
+            }
+        }
+    }
+
+    fn save_edits(&mut self) -> bool {
+        let Some(target) = self.stream_world.edits_path() else {
+            self.menu_status = Some("Cannot save over a damaged overlay".into());
+            self.builder_status = self.menu_status.clone();
+            return false;
+        };
+        match self.stream_world.save_edits_to(target) {
             Ok(n) => {
                 let msg = format!("Saved {n} brick(s) -> {}", target.display());
                 self.builder_status = Some(msg.clone());
                 self.menu_status = Some(msg);
+                self.saved_epoch = self.stream_world.edit_epoch();
+                true
             }
             Err(e) => {
                 let msg = format!("Save failed: {e}");
                 self.builder_status = Some(msg.clone());
                 self.menu_status = Some(msg);
+                false
             }
         }
     }
@@ -1068,7 +1154,9 @@ impl InteractiveApp {
                     "Imported '{}' ({} blocks) -> {}",
                     manifest.name, manifest.total_blocks, out_dir
                 ));
-                self.pending_world_load = Some(out_dir);
+                if self.pending_world_load.is_none() {
+                    self.request_leave(LeaveWorld::Load(out_dir, None));
+                }
             }
             Ok((_, Err(e))) => {
                 self.mca_import_rx = None;
@@ -1282,14 +1370,14 @@ impl InteractiveApp {
         if let Some(ref spec) = world_req {
             match load_stream_world(spec) {
                 Ok(new_world) => {
+                    self.saved_epoch = new_world.edit_epoch();
                     self.stream_world = new_world;
                     self.world_spec = spec.clone();
                     self.menu_state.custom_world_path = spec.clone();
 
                     let default_cam = default_spawn_pos_for_world(spec, &self.stream_world);
                     if spec == "flat" || spec == "flat_sandbox" {
-                        self.camera
-                            .look_at(default_cam, DVec3::new(0.0, 1.0, 0.0));
+                        self.camera.look_at(default_cam, DVec3::new(0.0, 1.0, 0.0));
                     } else {
                         self.camera.pos = default_cam;
                         self.camera.yaw = -42.0_f32.to_radians();
@@ -1299,7 +1387,7 @@ impl InteractiveApp {
 
                     self.world_bookmarks = match self.stream_world.source_dir() {
                         Some(dir) => load_world_bookmarks(dir).unwrap_or_default(),
-                        None => Vec::new(),
+                        None => builtin_bookmarks(spec),
                     };
 
                     self.edit_history.clear();
@@ -1401,7 +1489,7 @@ impl InteractiveApp {
         if self.is_orbiting() {
             self.orbit_time += dt as f64;
             let angle = self.orbit_time * TITLE_ORBIT_ANGULAR_SPEED;
-            let (eye, target) = compute_world_orbit_pose(self.stream_world.manifest(), angle);
+            let (eye, target) = self.title_pose(angle);
             self.camera.look_at(eye, target);
             return;
         }
@@ -1676,8 +1764,28 @@ impl InteractiveApp {
         let active_toast = self.toast_message.as_ref().map(|(m, _)| m.clone());
 
         let in_menu = !self.is_playing();
+        let mut save_and_leave = false;
+        let mut discard = false;
+        let mut cancel = false;
         let full_output = self.egui_ctx.run(raw_input, |egui_ctx| {
-            if in_menu {
+            if let Some(action) = &self.confirm_leave {
+                egui::Modal::new(egui::Id::new("unsaved_edits")).show(egui_ctx, |ui| {
+                    ui.set_max_width(360.0);
+                    ui.heading("Unsaved edits");
+                    ui.label(match action {
+                        LeaveWorld::Quit => "Save your changes before quitting?",
+                        LeaveWorld::Load(..) => "Save your changes before switching worlds?",
+                    });
+                    if let Some(message) = &self.menu_status {
+                        ui.label(message);
+                    }
+                    ui.horizontal(|ui| {
+                        save_and_leave = ui.button("Save").clicked();
+                        discard = ui.button("Discard").clicked();
+                        cancel = ui.button("Cancel").clicked();
+                    });
+                });
+            } else if in_menu {
                 self.menu_state.enable_sky_zones = sky_zones;
                 let mut mctx = MenuContext {
                     is_title_screen: self.is_title_screen,
@@ -1889,8 +1997,7 @@ impl InteractiveApp {
                                             {
                                                 continue;
                                             }
-                                            let selected =
-                                                self.hotbar[self.active_slot] == mat.id;
+                                            let selected = self.hotbar[self.active_slot] == mat.id;
                                             if ui
                                                 .selectable_label(
                                                     selected,
@@ -1992,10 +2099,20 @@ impl InteractiveApp {
                     self.resource_pack = Some(p);
                     self.pending_rpack_reload = true;
                 } else {
-                    self.menu_status =
-                        Some(format!("Resource pack directory not found: {}", p.display()));
+                    self.menu_status = Some(format!(
+                        "Resource pack directory not found: {}",
+                        p.display()
+                    ));
                 }
             }
+        }
+
+        if cancel {
+            self.confirm_leave = None;
+        } else if (discard || (save_and_leave && self.save_edits()))
+            && let Some(action) = self.confirm_leave.take()
+        {
+            self.leave_world(action);
         }
 
         match menu_action {
@@ -2019,12 +2136,10 @@ impl InteractiveApp {
                 self.reset_motion_state();
             }
             MenuAction::LoadWorld(spec) => {
-                self.pending_world_load = Some(spec);
-                self.pending_enter_mode = None;
+                self.request_leave(LeaveWorld::Load(spec, None));
             }
             MenuAction::CreateFlatWorld => {
-                self.pending_world_load = Some("flat".to_string());
-                self.pending_enter_mode = Some(ControlMode::Builder);
+                self.request_leave(LeaveWorld::Load("flat".into(), Some(ControlMode::Builder)));
             }
             MenuAction::ImportMca { save_dir, out_dir } => {
                 self.start_mca_import(save_dir, out_dir);
@@ -2050,9 +2165,7 @@ impl InteractiveApp {
             MenuAction::SaveEdits => {
                 self.save_edits();
             }
-            MenuAction::Quit => {
-                self.should_quit = true;
-            }
+            MenuAction::Quit => self.request_leave(LeaveWorld::Quit),
         }
 
         if req_set_pos1 {
@@ -2100,14 +2213,10 @@ impl InteractiveApp {
                 self.builder_status = Some("Clipboard is empty".to_string());
             }
         }
-        if req_undo
-            && let Some(n) = self.edit_history.undo(&mut self.stream_world)
-        {
+        if req_undo && let Some(n) = self.edit_history.undo(&mut self.stream_world) {
             self.builder_status = Some(format!("Undo ({n} blocks)"));
         }
-        if req_redo
-            && let Some(n) = self.edit_history.redo(&mut self.stream_world)
-        {
+        if req_redo && let Some(n) = self.edit_history.redo(&mut self.stream_world) {
             self.builder_status = Some(format!("Redo ({n} blocks)"));
         }
         if req_save_edits {
@@ -2237,7 +2346,11 @@ impl InteractiveApp {
             return;
         }
         let clip = VoxelClipboard::copy_from(&mut self.stream_world, p1, p2);
-        self.builder_status = Some(format!("Copied {:?} ({} blocks)", clip.size, clip.blocks.len()));
+        self.builder_status = Some(format!(
+            "Copied {:?} ({} blocks)",
+            clip.size,
+            clip.blocks.len()
+        ));
         self.clipboard = Some(clip);
     }
 }
@@ -2360,7 +2473,7 @@ fn draw_f3_overlay(
     let bx = camera.pos.x.floor() as i64;
     let by = camera.pos.y.floor() as i64;
     let bz = camera.pos.z.floor() as i64;
-    let (bc, [lx, ly, lz]) = split_block_coord(bx, by, bz);
+    let brick = split_block_coord(bx, by, bz);
     let cx = bx.div_euclid(16);
     let cz = bz.div_euclid(16);
     let facing = facing_cardinal(camera.forward());
@@ -2416,10 +2529,13 @@ fn draw_f3_overlay(
                 );
                 f3_line(
                     ui,
-                    format!(
-                        "Brick(32³): [{}, {}, {}] (local {lx} {ly} {lz})",
-                        bc.0.x, bc.0.y, bc.0.z
-                    ),
+                    match brick {
+                        Some((bc, [lx, ly, lz])) => format!(
+                            "Brick(32³): [{}, {}, {}] (local {lx} {ly} {lz})",
+                            bc.0.x, bc.0.y, bc.0.z
+                        ),
+                        None => "Outside the brick grid".into(),
+                    },
                 );
                 f3_line(
                     ui,
@@ -2437,9 +2553,7 @@ fn draw_f3_overlay(
                     ui,
                     format!(
                         "Culling: {}/{} visible ({} culled)",
-                        snap.gpu_meshes_visible,
-                        snap.gpu_meshes_total,
-                        snap.gpu_meshes_culled
+                        snap.gpu_meshes_visible, snap.gpu_meshes_total, snap.gpu_meshes_culled
                     ),
                 );
             });
@@ -2683,7 +2797,8 @@ mod tests {
         let egui_ctx = egui::Context::default();
         let budgets = MemoryBudgets::default();
         let snap = TelemetrySnapshot {
-            gpu_name: "Generic Discrete Vulkan 1.3 GPU with Long Driver Version String 570.124.04".to_string(),
+            gpu_name: "Generic Discrete Vulkan 1.3 GPU with Long Driver Version String 570.124.04"
+                .to_string(),
             resolution: [1280, 720],
             fps: 120.5,
             frame_time_ms: 8.3,

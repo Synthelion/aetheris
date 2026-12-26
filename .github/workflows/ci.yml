@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -31,15 +34,70 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Formatting
+        run: cargo fmt --all -- --check
+
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
 
-      - name: Unit tests (CPU crates)
-        run: cargo test -p aetheris-core -p aetheris-world -p aetheris-gfx
+      - name: CPU tests including the application
+        run: cargo test --workspace --locked --exclude aetheris-vk
 
-      - name: Compile GPU and app tests
-        run: cargo test --no-run --workspace
+  vulkan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Lavapipe and validation layers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends glslc libvulkan-dev \
+            mesa-vulkan-drivers vulkan-validationlayers python3-pil pkg-config \
+            libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -f "$icd"
+          if grep -q '"validate_sync"' /usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json; then
+            echo 'VK_LAYER_VALIDATE_SYNC=1' >> "$GITHUB_ENV"
+          else
+            echo 'VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT' >> "$GITHUB_ENV"
+          fi
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+      - name: Headless Vulkan tests
+        run: cargo test --locked -p aetheris-vk -- --test-threads=1
+      - name: Validate frame synchronization and PNG output
+        shell: bash
+        env:
+          VK_INSTANCE_LAYERS: VK_LAYER_KHRONOS_validation
+          VK_LOADER_DEBUG: layer
+        run: |
+          cargo build --locked -p aetheris-app
+          for world in showcase flat; do
+            target/debug/aetheris --world "$world" --headless --preset high \
+              --width 320 --height 180 --frames 4 --screenshot "$world.png" 2>&1 | tee "$world.log"
+            grep -q 'Insert instance layer.*VK_LAYER_KHRONOS_validation' "$world.log"
+            grep -qi 'GPU: llvmpipe' "$world.log"
+            if grep -Eq 'Validation Error|VUID-|SYNC-HAZARD-' "$world.log"; then exit 1; fi
+          done
+          /usr/bin/python3 - <<'PY'
+          from PIL import Image
+          for path in ('showcase.png', 'flat.png'):
+              with Image.open(path) as image:
+                  assert image.size == (320, 180), path
+                  low, high = image.convert('L').getextrema()
+                  assert high - low > 10, path
+          PY
+
+  rustsec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit

@@ -3,7 +3,9 @@
 
 use aetheris_core::{MemoryBudgets, detect_system_ram_bytes};
 use ash::vk;
-use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator, AllocatorCreateDesc};
+use gpu_allocator::vulkan::{
+    Allocation, AllocationCreateDesc, AllocationScheme, Allocator, AllocatorCreateDesc,
+};
 use gpu_allocator::{AllocatorDebugSettings, MemoryLocation};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::ffi::CStr;
@@ -42,7 +44,6 @@ pub struct VkContext {
     pub device_vram_bytes: u64,
     pub max_sampler_anisotropy: f32,
     pub has_sampler_anisotropy: bool,
-    pub has_shader_clip_distance: bool,
     pub has_timestamps: bool,
     pub timestamp_period_ns: f32,
     pub has_memory_budget: bool,
@@ -136,7 +137,6 @@ impl VkContext {
             name: String,
             vram_bytes: u64,
             has_anisotropy: bool,
-            has_clip_distance: bool,
             has_timestamps: bool,
             score: u64,
             matched_filter: bool,
@@ -161,6 +161,9 @@ impl VkContext {
                 f2.features
             };
             if f10.multi_draw_indirect == 0
+                || f10.draw_indirect_first_instance == 0
+                || f10.shader_clip_distance == 0
+                || f13.shader_demote_to_helper_invocation == 0
                 || f12.draw_indirect_count == 0
                 || f13.dynamic_rendering == 0
                 || f13.synchronization2 == 0
@@ -171,8 +174,9 @@ impl VkContext {
             let qfs = unsafe { instance.get_physical_device_queue_family_properties(pdev) };
             let mut found_qf = None;
             for (i, qf) in qfs.iter().enumerate() {
-                let supports_gfx_compute =
-                    qf.queue_flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE);
+                let supports_gfx_compute = qf
+                    .queue_flags
+                    .contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE);
                 let supports_surface = if let Some(ref sl) = surface_loader {
                     unsafe { sl.get_physical_device_surface_support(pdev, i as u32, surface) }
                         .unwrap_or(false)
@@ -210,7 +214,6 @@ impl VkContext {
                 vk::PhysicalDeviceType::CPU => 100,
                 _ => 500,
             };
-            let has_clip_distance = f10.shader_clip_distance != 0;
             let has_anisotropy = f10.sampler_anisotropy != 0;
             let has_timestamps =
                 qfs[qf as usize].timestamp_valid_bits > 0 && props.limits.timestamp_period > 0.0;
@@ -219,7 +222,7 @@ impl VkContext {
                 .is_some_and(|flt| name.to_ascii_lowercase().contains(flt));
 
             let vram_gib_score = (vram_bytes / (1024 * 1024 * 1024)) * 100;
-            let mut score = type_score + vram_gib_score + if has_clip_distance { 500 } else { 0 };
+            let mut score = type_score + vram_gib_score;
             if matched_filter {
                 score += 100_000;
             }
@@ -231,7 +234,6 @@ impl VkContext {
                 name,
                 vram_bytes,
                 has_anisotropy,
-                has_clip_distance,
                 has_timestamps,
                 score,
                 matched_filter,
@@ -251,7 +253,7 @@ impl VkContext {
             .into_iter()
             .max_by_key(|c| c.score)
             .ok_or_else(|| {
-                "No Vulkan 1.3 device supporting dynamic_rendering, synchronization2, and draw_indirect_count found"
+                "No eligible Vulkan 1.3 device: require dynamic rendering, synchronization2, multiDrawIndirect, drawIndirectCount, drawIndirectFirstInstance, shaderClipDistance and shaderDemoteToHelperInvocation"
                     .to_string()
             })?;
 
@@ -265,7 +267,6 @@ impl VkContext {
             1.0
         };
         let has_sampler_anisotropy = best.has_anisotropy;
-        let has_shader_clip_distance = best.has_clip_distance;
         let has_timestamps = best.has_timestamps;
         let timestamp_period_ns = best.props.limits.timestamp_period;
         let memory_budgets = MemoryBudgets::for_hardware(
@@ -295,15 +296,17 @@ impl VkContext {
             .queue_family_index(queue_family_index)
             .queue_priorities(&queue_priority)];
 
-        let mut features12 = vk::PhysicalDeviceVulkan12Features::default()
-            .draw_indirect_count(true);
+        let mut features12 =
+            vk::PhysicalDeviceVulkan12Features::default().draw_indirect_count(true);
         let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
             .dynamic_rendering(true)
+            .shader_demote_to_helper_invocation(true)
             .synchronization2(true);
         let features10 = vk::PhysicalDeviceFeatures::default()
             .sampler_anisotropy(has_sampler_anisotropy)
             .multi_draw_indirect(true)
-            .shader_clip_distance(has_shader_clip_distance);
+            .draw_indirect_first_instance(true)
+            .shader_clip_distance(true);
         let mut features2 = vk::PhysicalDeviceFeatures2::default()
             .features(features10)
             .push_next(&mut features12)
@@ -344,7 +347,6 @@ impl VkContext {
             device_vram_bytes,
             max_sampler_anisotropy,
             has_sampler_anisotropy,
-            has_shader_clip_distance,
             has_timestamps,
             timestamp_period_ns,
             has_memory_budget,
@@ -369,8 +371,10 @@ impl VkContext {
                 let mut mem_props2 =
                     vk::PhysicalDeviceMemoryProperties2::default().push_next(&mut budget_props);
                 unsafe {
-                    self.instance
-                        .get_physical_device_memory_properties2(self.physical_device, &mut mem_props2);
+                    self.instance.get_physical_device_memory_properties2(
+                        self.physical_device,
+                        &mut mem_props2,
+                    );
                 }
                 mem_props2.memory_properties
             };
@@ -555,8 +559,8 @@ impl VkContext {
             .command_buffer_count(1);
         let cmd = unsafe { self.device.allocate_command_buffers(&alloc_info) }
             .map_err(|e| format!("alloc cmd failed: {e}"))?[0];
-        let begin_info =
-            vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+        let begin_info = vk::CommandBufferBeginInfo::default()
+            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
         unsafe {
             self.device
                 .begin_command_buffer(cmd, &begin_info)

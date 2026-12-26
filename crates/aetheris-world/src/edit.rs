@@ -169,7 +169,10 @@ impl VoxelClipboard {
             for z in 0..sz {
                 for x in 0..sx {
                     let idx = (x + sx * (z + sz * y)) as usize;
-                    edits.push(([origin[0] + x, origin[1] + y, origin[2] + z], self.blocks[idx]));
+                    edits.push((
+                        [origin[0] + x, origin[1] + y, origin[2] + z],
+                        self.blocks[idx],
+                    ));
                 }
             }
         }
@@ -235,7 +238,8 @@ mod tests {
         );
         let mut history = EditHistory::new(16);
 
-        let c1 = stream.apply_block_edits(&[([0, 0, 0], BlockId::STONE), ([1, 0, 0], BlockId::STONE)]);
+        let c1 =
+            stream.apply_block_edits(&[([0, 0, 0], BlockId::STONE), ([1, 0, 0], BlockId::STONE)]);
         history.push(EditAction { changes: c1 });
         let c2 = stream.apply_block_edits(&[([0, 0, 0], BlockId::GOLD_TRIM)]);
         history.push(EditAction { changes: c2 });
@@ -317,8 +321,14 @@ mod tests {
 
     #[test]
     fn brush_coords_cover_single_cube_sphere() {
-        assert_eq!(collect_brush_coords([1, 2, 3], BrushShape::Single, 5), vec![[1, 2, 3]]);
-        assert_eq!(collect_brush_coords([0, 0, 0], BrushShape::Cube, 1).len(), 27);
+        assert_eq!(
+            collect_brush_coords([1, 2, 3], BrushShape::Single, 5),
+            vec![[1, 2, 3]]
+        );
+        assert_eq!(
+            collect_brush_coords([0, 0, 0], BrushShape::Cube, 1).len(),
+            27
+        );
         let sphere = collect_brush_coords([0, 0, 0], BrushShape::Sphere, 2);
         assert!(sphere.contains(&[2, 0, 0]));
         assert!(!sphere.contains(&[2, 1, 0])); // 4 + 1 = 5 > 4

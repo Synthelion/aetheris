@@ -5,7 +5,9 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 
 /// Compact 16-bit voxel block identifier (`0` is always Air).
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(
+    Copy, Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize,
+)]
 #[repr(transparent)]
 pub struct BlockId(pub u16);
 
@@ -430,8 +432,10 @@ impl MaterialRegistry {
                 pattern_kind,
             });
         }
-        reg.mc_index.insert("minecraft:cave_air".to_string(), BlockId::AIR);
-        reg.mc_index.insert("minecraft:void_air".to_string(), BlockId::AIR);
+        reg.mc_index
+            .insert("minecraft:cave_air".to_string(), BlockId::AIR);
+        reg.mc_index
+            .insert("minecraft:void_air".to_string(), BlockId::AIR);
         reg
     }
 
@@ -481,8 +485,19 @@ impl MaterialRegistry {
 
         let props = parse_props(props_str);
         let shape = infer_shape(short_name, &props);
-        let (base_color, roughness, metallic, emissive, tex_top, tex_side, tex_bottom, is_opaque, is_water, salience, pattern_kind) =
-            classify_mc_material(short_name, &props, shape);
+        let (
+            base_color,
+            roughness,
+            metallic,
+            emissive,
+            tex_top,
+            tex_side,
+            tex_bottom,
+            is_opaque,
+            is_water,
+            salience,
+            pattern_kind,
+        ) = classify_mc_material(short_name, &props, shape);
 
         let id = BlockId(self.materials.len() as u16);
         self.materials.push(MaterialDef {
@@ -626,10 +641,18 @@ fn infer_shape(name: &str, props: &[(&str, &str)]) -> BlockShape {
                 Some("true") | Some("low") | Some("tall")
             )
         };
-        if conn("north") { mask |= 1; }
-        if conn("south") { mask |= 2; }
-        if conn("east") { mask |= 4; }
-        if conn("west") { mask |= 8; }
+        if conn("north") {
+            mask |= 1;
+        }
+        if conn("south") {
+            mask |= 2;
+        }
+        if conn("east") {
+            mask |= 4;
+        }
+        if conn("west") {
+            mask |= 8;
+        }
         if prop_val(props, "up").unwrap_or("true") == "true" || name.ends_with("_fence") {
             mask |= 16;
         }
@@ -637,10 +660,18 @@ fn infer_shape(name: &str, props: &[(&str, &str)]) -> BlockShape {
     }
     if name.ends_with("_pane") || name == "iron_bars" || name == "chain" {
         let mut mask = 0u8;
-        if prop_val(props, "north") == Some("true") { mask |= 1; }
-        if prop_val(props, "south") == Some("true") { mask |= 2; }
-        if prop_val(props, "east") == Some("true") { mask |= 4; }
-        if prop_val(props, "west") == Some("true") { mask |= 8; }
+        if prop_val(props, "north") == Some("true") {
+            mask |= 1;
+        }
+        if prop_val(props, "south") == Some("true") {
+            mask |= 2;
+        }
+        if prop_val(props, "east") == Some("true") {
+            mask |= 4;
+        }
+        if prop_val(props, "west") == Some("true") {
+            mask |= 8;
+        }
         return BlockShape::PaneOrBar { mask };
     }
     if name == "lantern"
@@ -653,9 +684,21 @@ fn infer_shape(name: &str, props: &[(&str, &str)]) -> BlockShape {
         || name.ends_with("_pressure_plate")
         || matches!(
             name,
-            "poppy" | "dandelion" | "azure_bluet" | "cornflower" | "lily_of_the_valley"
-                | "rose_bush" | "peony" | "lilac" | "sunflower" | "pink_petals"
-                | "short_grass" | "tall_grass" | "fern" | "large_fern" | "amethyst_cluster"
+            "poppy"
+                | "dandelion"
+                | "azure_bluet"
+                | "cornflower"
+                | "lily_of_the_valley"
+                | "rose_bush"
+                | "peony"
+                | "lilac"
+                | "sunflower"
+                | "pink_petals"
+                | "short_grass"
+                | "tall_grass"
+                | "fern"
+                | "large_fern"
+                | "amethyst_cluster"
         )
     {
         return BlockShape::SmallDeco;
@@ -668,52 +711,217 @@ fn classify_mc_material(
     name: &str,
     props: &[(&str, &str)],
     shape: BlockShape,
-) -> ([f32; 3], f32, f32, [f32; 3], u16, u16, u16, bool, bool, f32, TexturePattern) {
+) -> (
+    [f32; 3],
+    f32,
+    f32,
+    [f32; 3],
+    u16,
+    u16,
+    u16,
+    bool,
+    bool,
+    f32,
+    TexturePattern,
+) {
     let full = shape == BlockShape::FullCube;
 
     // Water
     if name == "water" {
-        return ([0.10, 0.42, 0.56], 0.08, 0.0, [0.0; 3], 12, 12, 12, false, true, 2.0, TexturePattern::WaterRipples);
+        return (
+            [0.10, 0.42, 0.56],
+            0.08,
+            0.0,
+            [0.0; 3],
+            12,
+            12,
+            12,
+            false,
+            true,
+            2.0,
+            TexturePattern::WaterRipples,
+        );
     }
 
     // Emissives
     if name == "glowstone" || name == "ochre_froglight" || name == "shroomlight" {
-        return ([0.98, 0.78, 0.40], 0.45, 0.1, [5.2, 3.2, 1.1], 14, 14, 14, full, false, 6.0, TexturePattern::LanternLattice);
+        return (
+            [0.98, 0.78, 0.40],
+            0.45,
+            0.1,
+            [5.2, 3.2, 1.1],
+            14,
+            14,
+            14,
+            full,
+            false,
+            6.0,
+            TexturePattern::LanternLattice,
+        );
     }
     if name == "sea_lantern" || name == "pearlescent_froglight" || name == "end_rod" {
-        return ([0.62, 0.92, 0.98], 0.22, 0.1, [2.2, 4.4, 5.6], 13, 13, 13, full, false, 6.0, TexturePattern::CrystalFacets);
+        return (
+            [0.62, 0.92, 0.98],
+            0.22,
+            0.1,
+            [2.2, 4.4, 5.6],
+            13,
+            13,
+            13,
+            full,
+            false,
+            6.0,
+            TexturePattern::CrystalFacets,
+        );
     }
-    if name == "verdant_froglight" || name == "lantern" || name == "torch" || name == "wall_torch" || name == "jack_o_lantern" {
-        return ([0.96, 0.74, 0.34], 0.40, 0.2, [5.8, 3.4, 1.0], 14, 14, 14, false, false, 6.0, TexturePattern::LanternLattice);
+    if name == "verdant_froglight"
+        || name == "lantern"
+        || name == "torch"
+        || name == "wall_torch"
+        || name == "jack_o_lantern"
+    {
+        return (
+            [0.96, 0.74, 0.34],
+            0.40,
+            0.2,
+            [5.8, 3.4, 1.0],
+            14,
+            14,
+            14,
+            false,
+            false,
+            6.0,
+            TexturePattern::LanternLattice,
+        );
     }
     if name == "soul_lantern" || name == "soul_torch" {
-        return ([0.34, 0.86, 0.96], 0.40, 0.2, [1.4, 4.4, 6.0], 13, 13, 13, false, false, 6.0, TexturePattern::CrystalFacets);
+        return (
+            [0.34, 0.86, 0.96],
+            0.40,
+            0.2,
+            [1.4, 4.4, 6.0],
+            13,
+            13,
+            13,
+            false,
+            false,
+            6.0,
+            TexturePattern::CrystalFacets,
+        );
     }
     if name == "magma_block" || name == "lava" {
-        return ([0.88, 0.30, 0.08], 0.65, 0.0, [4.2, 1.2, 0.2], 1, 1, 1, true, false, 5.0, TexturePattern::StoneNoise);
+        return (
+            [0.88, 0.30, 0.08],
+            0.65,
+            0.0,
+            [4.2, 1.2, 0.2],
+            1,
+            1,
+            1,
+            true,
+            false,
+            5.0,
+            TexturePattern::StoneNoise,
+        );
     }
     if name.contains("candle") && prop_val(props, "lit") != Some("false") {
-        return ([0.95, 0.80, 0.48], 0.50, 0.0, [4.5, 2.8, 0.9], 14, 14, 14, false, false, 5.0, TexturePattern::LanternLattice);
+        return (
+            [0.95, 0.80, 0.48],
+            0.50,
+            0.0,
+            [4.5, 2.8, 0.9],
+            14,
+            14,
+            14,
+            false,
+            false,
+            5.0,
+            TexturePattern::LanternLattice,
+        );
     }
     if name == "redstone_lamp" && prop_val(props, "lit") == Some("true") {
-        return ([0.95, 0.68, 0.32], 0.40, 0.1, [5.0, 2.8, 0.9], 14, 14, 14, true, false, 6.0, TexturePattern::LanternLattice);
+        return (
+            [0.95, 0.68, 0.32],
+            0.40,
+            0.1,
+            [5.0, 2.8, 0.9],
+            14,
+            14,
+            14,
+            true,
+            false,
+            6.0,
+            TexturePattern::LanternLattice,
+        );
     }
 
     // Glass & Ice
-    if name.contains("stained_glass") || name == "glass" || name == "glass_pane" || name.contains("ice") {
+    if name.contains("stained_glass")
+        || name == "glass"
+        || name == "glass_pane"
+        || name.contains("ice")
+    {
         let c = tinted_color(name, [0.74, 0.90, 0.96]);
-        return (c, 0.10, 0.05, [0.0; 3], 11, 11, 11, false, false, 1.6, TexturePattern::FrostedGlass);
+        return (
+            c,
+            0.10,
+            0.05,
+            [0.0; 3],
+            11,
+            11,
+            11,
+            false,
+            false,
+            1.6,
+            TexturePattern::FrostedGlass,
+        );
     }
 
     // Metals & Precious blocks
     if name.contains("gold") || name == "raw_gold_block" {
-        return ([0.95, 0.76, 0.28], 0.24, 0.92, [0.0; 3], 8, 8, 8, full, false, 3.2, TexturePattern::GoldFiligree);
+        return (
+            [0.95, 0.76, 0.28],
+            0.24,
+            0.92,
+            [0.0; 3],
+            8,
+            8,
+            8,
+            full,
+            false,
+            3.2,
+            TexturePattern::GoldFiligree,
+        );
     }
     if name.contains("iron_bars") {
-        return ([0.52, 0.54, 0.58], 0.36, 0.85, [0.0; 3], 9, 9, 9, false, false, 1.5, TexturePattern::ObsidianGlass);
+        return (
+            [0.52, 0.54, 0.58],
+            0.36,
+            0.85,
+            [0.0; 3],
+            9,
+            9,
+            9,
+            false,
+            false,
+            1.5,
+            TexturePattern::ObsidianGlass,
+        );
     }
     if name.contains("iron") || name == "anvil" || name == "cauldron" {
-        return ([0.74, 0.76, 0.78], 0.32, 0.88, [0.0; 3], 3, 3, 3, full, false, 2.2, TexturePattern::MarbleVeins);
+        return (
+            [0.74, 0.76, 0.78],
+            0.32,
+            0.88,
+            [0.0; 3],
+            3,
+            3,
+            3,
+            full,
+            false,
+            2.2,
+            TexturePattern::MarbleVeins,
+        );
     }
     if name.contains("copper") {
         let c = if name.contains("oxidized") {
@@ -725,90 +933,390 @@ fn classify_mc_material(
         } else {
             [0.78, 0.44, 0.28]
         };
-        return (c, 0.35, 0.82, [0.0; 3], 8, 8, 8, full, false, 2.4, TexturePattern::GoldFiligree);
+        return (
+            c,
+            0.35,
+            0.82,
+            [0.0; 3],
+            8,
+            8,
+            8,
+            full,
+            false,
+            2.4,
+            TexturePattern::GoldFiligree,
+        );
     }
     if name.contains("amethyst") {
-        return ([0.62, 0.38, 0.78], 0.22, 0.15, [0.2, 0.05, 0.35], 13, 13, 13, full, false, 3.0, TexturePattern::CrystalFacets);
+        return (
+            [0.62, 0.38, 0.78],
+            0.22,
+            0.15,
+            [0.2, 0.05, 0.35],
+            13,
+            13,
+            13,
+            full,
+            false,
+            3.0,
+            TexturePattern::CrystalFacets,
+        );
     }
     if name.contains("emerald") {
-        return ([0.18, 0.78, 0.40], 0.20, 0.20, [0.0; 3], 13, 13, 13, full, false, 3.0, TexturePattern::CrystalFacets);
+        return (
+            [0.18, 0.78, 0.40],
+            0.20,
+            0.20,
+            [0.0; 3],
+            13,
+            13,
+            13,
+            full,
+            false,
+            3.0,
+            TexturePattern::CrystalFacets,
+        );
     }
     if name.contains("diamond") {
-        return ([0.42, 0.88, 0.90], 0.18, 0.20, [0.0; 3], 13, 13, 13, full, false, 3.0, TexturePattern::CrystalFacets);
+        return (
+            [0.42, 0.88, 0.90],
+            0.18,
+            0.20,
+            [0.0; 3],
+            13,
+            13,
+            13,
+            full,
+            false,
+            3.0,
+            TexturePattern::CrystalFacets,
+        );
     }
     if name.contains("lapis") {
-        return ([0.18, 0.32, 0.68], 0.42, 0.10, [0.0; 3], 3, 3, 3, full, false, 2.4, TexturePattern::MarbleVeins);
+        return (
+            [0.18, 0.32, 0.68],
+            0.42,
+            0.10,
+            [0.0; 3],
+            3,
+            3,
+            3,
+            full,
+            false,
+            2.4,
+            TexturePattern::MarbleVeins,
+        );
     }
 
     // Obsidian / Blackstone / Deepslate / Basalt
     if name.contains("crying_obsidian") {
-        return ([0.18, 0.14, 0.28], 0.32, 0.2, [0.4, 0.1, 0.8], 9, 9, 9, full, false, 2.6, TexturePattern::ObsidianGlass);
+        return (
+            [0.18, 0.14, 0.28],
+            0.32,
+            0.2,
+            [0.4, 0.1, 0.8],
+            9,
+            9,
+            9,
+            full,
+            false,
+            2.6,
+            TexturePattern::ObsidianGlass,
+        );
     }
     if name.contains("obsidian") {
-        return ([0.13, 0.12, 0.18], 0.35, 0.22, [0.0; 3], 9, 9, 9, full, false, 2.5, TexturePattern::ObsidianGlass);
+        return (
+            [0.13, 0.12, 0.18],
+            0.35,
+            0.22,
+            [0.0; 3],
+            9,
+            9,
+            9,
+            full,
+            false,
+            2.5,
+            TexturePattern::ObsidianGlass,
+        );
     }
-    if name.contains("blackstone") || name.contains("deepslate_tiles") || name.contains("deepslate_bricks") {
-        return ([0.21, 0.23, 0.27], 0.64, 0.05, [0.0; 3], 4, 4, 4, full, false, 2.2, TexturePattern::SlateShingles);
+    if name.contains("blackstone")
+        || name.contains("deepslate_tiles")
+        || name.contains("deepslate_bricks")
+    {
+        return (
+            [0.21, 0.23, 0.27],
+            0.64,
+            0.05,
+            [0.0; 3],
+            4,
+            4,
+            4,
+            full,
+            false,
+            2.2,
+            TexturePattern::SlateShingles,
+        );
     }
     if name.contains("deepslate") || name.contains("basalt") {
-        return ([0.28, 0.30, 0.34], 0.82, 0.0, [0.0; 3], 1, 1, 1, full, false, 1.3, TexturePattern::StoneNoise);
+        return (
+            [0.28, 0.30, 0.34],
+            0.82,
+            0.0,
+            [0.0; 3],
+            1,
+            1,
+            1,
+            full,
+            false,
+            1.3,
+            TexturePattern::StoneNoise,
+        );
     }
 
     // Ruby / Crimson / Red bricks / Nether bricks (Floor 100 Ruby Palace & dark roofs!)
     if name.contains("red_nether_brick") {
-        return ([0.42, 0.14, 0.16], 0.68, 0.02, [0.0; 3], 2, 2, 2, full, false, 2.8, TexturePattern::BrickMortar);
+        return (
+            [0.42, 0.14, 0.16],
+            0.68,
+            0.02,
+            [0.0; 3],
+            2,
+            2,
+            2,
+            full,
+            false,
+            2.8,
+            TexturePattern::BrickMortar,
+        );
     }
     if name.contains("nether_brick") {
-        return ([0.22, 0.14, 0.17], 0.72, 0.02, [0.0; 3], 2, 2, 2, full, false, 2.5, TexturePattern::BrickMortar);
+        return (
+            [0.22, 0.14, 0.17],
+            0.72,
+            0.02,
+            [0.0; 3],
+            2,
+            2,
+            2,
+            full,
+            false,
+            2.5,
+            TexturePattern::BrickMortar,
+        );
     }
     if name.contains("redstone_block") {
-        return ([0.72, 0.12, 0.12], 0.32, 0.2, [0.45, 0.05, 0.05], 3, 3, 3, full, false, 3.2, TexturePattern::CrystalFacets);
+        return (
+            [0.72, 0.12, 0.12],
+            0.32,
+            0.2,
+            [0.45, 0.05, 0.05],
+            3,
+            3,
+            3,
+            full,
+            false,
+            3.2,
+            TexturePattern::CrystalFacets,
+        );
     }
     if name.contains("crimson") {
-        return ([0.52, 0.18, 0.26], 0.74, 0.0, [0.0; 3], 7, 7, 7, full, false, 2.5, TexturePattern::WoodPlanks);
+        return (
+            [0.52, 0.18, 0.26],
+            0.74,
+            0.0,
+            [0.0; 3],
+            7,
+            7,
+            7,
+            full,
+            false,
+            2.5,
+            TexturePattern::WoodPlanks,
+        );
     }
     if name.contains("warped") {
-        return ([0.18, 0.52, 0.48], 0.74, 0.0, [0.0; 3], 7, 7, 7, full, false, 2.5, TexturePattern::WoodPlanks);
+        return (
+            [0.18, 0.52, 0.48],
+            0.74,
+            0.0,
+            [0.0; 3],
+            7,
+            7,
+            7,
+            full,
+            false,
+            2.5,
+            TexturePattern::WoodPlanks,
+        );
     }
     if name == "bricks" || name.starts_with("brick_") {
-        return ([0.58, 0.30, 0.24], 0.82, 0.0, [0.0; 3], 2, 2, 2, full, false, 2.0, TexturePattern::BrickMortar);
+        return (
+            [0.58, 0.30, 0.24],
+            0.82,
+            0.0,
+            [0.0; 3],
+            2,
+            2,
+            2,
+            full,
+            false,
+            2.0,
+            TexturePattern::BrickMortar,
+        );
     }
 
     // Quartz / Calcite / Marble / Diorite / Snow
     if name.contains("quartz") || name == "calcite" || name == "snow_block" || name == "snow" {
-        return ([0.88, 0.87, 0.84], 0.44, 0.0, [0.0; 3], 3, 3, 3, full, false, 2.0, TexturePattern::MarbleVeins);
+        return (
+            [0.88, 0.87, 0.84],
+            0.44,
+            0.0,
+            [0.0; 3],
+            3,
+            3,
+            3,
+            full,
+            false,
+            2.0,
+            TexturePattern::MarbleVeins,
+        );
     }
     if name.contains("diorite") {
-        return ([0.76, 0.76, 0.75], 0.72, 0.0, [0.0; 3], 1, 1, 1, full, false, 1.4, TexturePattern::StoneNoise);
+        return (
+            [0.76, 0.76, 0.75],
+            0.72,
+            0.0,
+            [0.0; 3],
+            1,
+            1,
+            1,
+            full,
+            false,
+            1.4,
+            TexturePattern::StoneNoise,
+        );
     }
     if name.contains("prismarine") {
-        return ([0.34, 0.62, 0.58], 0.56, 0.05, [0.0; 3], 2, 2, 2, full, false, 2.2, TexturePattern::BrickMortar);
+        return (
+            [0.34, 0.62, 0.58],
+            0.56,
+            0.05,
+            [0.0; 3],
+            2,
+            2,
+            2,
+            full,
+            false,
+            2.2,
+            TexturePattern::BrickMortar,
+        );
     }
 
     // Sandstone & Red Sandstone
     if name.contains("red_sandstone") {
-        return ([0.74, 0.38, 0.18], 0.82, 0.0, [0.0; 3], 2, 2, 2, full, false, 2.0, TexturePattern::BrickMortar);
+        return (
+            [0.74, 0.38, 0.18],
+            0.82,
+            0.0,
+            [0.0; 3],
+            2,
+            2,
+            2,
+            full,
+            false,
+            2.0,
+            TexturePattern::BrickMortar,
+        );
     }
     if name.contains("sandstone") {
-        return ([0.82, 0.75, 0.56], 0.84, 0.0, [0.0; 3], 2, 2, 2, full, false, 1.8, TexturePattern::BrickMortar);
+        return (
+            [0.82, 0.75, 0.56],
+            0.84,
+            0.0,
+            [0.0; 3],
+            2,
+            2,
+            2,
+            full,
+            false,
+            1.8,
+            TexturePattern::BrickMortar,
+        );
     }
 
     // Stone Bricks / Mud Bricks / Cobble / Andesite / Granite / Tuff / Stone
     if name.contains("mossy") {
-        return ([0.42, 0.50, 0.38], 0.88, 0.0, [0.0; 3], 10, 10, 1, full, false, 1.4, TexturePattern::MossyStone);
+        return (
+            [0.42, 0.50, 0.38],
+            0.88,
+            0.0,
+            [0.0; 3],
+            10,
+            10,
+            1,
+            full,
+            false,
+            1.4,
+            TexturePattern::MossyStone,
+        );
     }
     if name.contains("stone_brick") || name.contains("mud_brick") {
-        return ([0.58, 0.57, 0.55], 0.80, 0.0, [0.0; 3], 2, 2, 2, full, false, 1.5, TexturePattern::BrickMortar);
+        return (
+            [0.58, 0.57, 0.55],
+            0.80,
+            0.0,
+            [0.0; 3],
+            2,
+            2,
+            2,
+            full,
+            false,
+            1.5,
+            TexturePattern::BrickMortar,
+        );
     }
     if name.contains("granite") {
-        return ([0.62, 0.44, 0.38], 0.78, 0.0, [0.0; 3], 1, 1, 1, full, false, 1.3, TexturePattern::StoneNoise);
+        return (
+            [0.62, 0.44, 0.38],
+            0.78,
+            0.0,
+            [0.0; 3],
+            1,
+            1,
+            1,
+            full,
+            false,
+            1.3,
+            TexturePattern::StoneNoise,
+        );
     }
-    if name.contains("andesite") || name.contains("cobble") || name == "tuff" || name == "stone" || name == "smooth_stone" {
-        return ([0.49, 0.51, 0.54], 0.86, 0.0, [0.0; 3], 1, 1, 1, full, false, 1.0, TexturePattern::StoneNoise);
+    if name.contains("andesite")
+        || name.contains("cobble")
+        || name == "tuff"
+        || name == "stone"
+        || name == "smooth_stone"
+    {
+        return (
+            [0.49, 0.51, 0.54],
+            0.86,
+            0.0,
+            [0.0; 3],
+            1,
+            1,
+            1,
+            full,
+            false,
+            1.0,
+            TexturePattern::StoneNoise,
+        );
     }
 
     // Concrete / Terracotta / Wool / Carpet
-    if name.contains("concrete") || name.contains("terracotta") || name.contains("wool") || name.contains("carpet") {
+    if name.contains("concrete")
+        || name.contains("terracotta")
+        || name.contains("wool")
+        || name.contains("carpet")
+    {
         let base = if name.contains("terracotta") {
             [0.60, 0.38, 0.28]
         } else {
@@ -826,32 +1334,141 @@ fn classify_mc_material(
     // Wood / Planks / Logs / Bookshelf (guard leaves so spruce_leaves/birch_leaves hit foliage below!)
     let is_foliage = name.contains("leaves");
     if name.contains("dark_oak") && !is_foliage {
-        return ([0.28, 0.19, 0.11], 0.78, 0.0, [0.0; 3], 7, 7, 7, full, false, 1.8, TexturePattern::WoodPlanks);
+        return (
+            [0.28, 0.19, 0.11],
+            0.78,
+            0.0,
+            [0.0; 3],
+            7,
+            7,
+            7,
+            full,
+            false,
+            1.8,
+            TexturePattern::WoodPlanks,
+        );
     }
     if name.contains("spruce") && !is_foliage {
-        return ([0.42, 0.29, 0.17], 0.78, 0.0, [0.0; 3], 7, 7, 7, full, false, 1.8, TexturePattern::WoodPlanks);
+        return (
+            [0.42, 0.29, 0.17],
+            0.78,
+            0.0,
+            [0.0; 3],
+            7,
+            7,
+            7,
+            full,
+            false,
+            1.8,
+            TexturePattern::WoodPlanks,
+        );
     }
     if name.contains("birch") && !is_foliage {
-        return ([0.76, 0.69, 0.50], 0.76, 0.0, [0.0; 3], 7, 7, 7, full, false, 1.8, TexturePattern::WoodPlanks);
+        return (
+            [0.76, 0.69, 0.50],
+            0.76,
+            0.0,
+            [0.0; 3],
+            7,
+            7,
+            7,
+            full,
+            false,
+            1.8,
+            TexturePattern::WoodPlanks,
+        );
     }
     if name.contains("cherry") && !is_foliage {
-        return ([0.82, 0.62, 0.60], 0.74, 0.0, [0.0; 3], 7, 7, 7, full, false, 2.0, TexturePattern::WoodPlanks);
+        return (
+            [0.82, 0.62, 0.60],
+            0.74,
+            0.0,
+            [0.0; 3],
+            7,
+            7,
+            7,
+            full,
+            false,
+            2.0,
+            TexturePattern::WoodPlanks,
+        );
     }
-    if name.contains("plank") || name.contains("log") || name.contains("wood") || name.contains("fence") || name.contains("stairs") || name.contains("slab") || name.contains("door") || name == "bookshelf" {
-        return ([0.54, 0.38, 0.23], 0.78, 0.0, [0.0; 3], 7, 7, 7, full, false, 1.8, TexturePattern::WoodPlanks);
+    if name.contains("plank")
+        || name.contains("log")
+        || name.contains("wood")
+        || name.contains("fence")
+        || name.contains("stairs")
+        || name.contains("slab")
+        || name.contains("door")
+        || name == "bookshelf"
+    {
+        return (
+            [0.54, 0.38, 0.23],
+            0.78,
+            0.0,
+            [0.0; 3],
+            7,
+            7,
+            7,
+            full,
+            false,
+            1.8,
+            TexturePattern::WoodPlanks,
+        );
     }
 
     // Foliage / Grass / Dirt / Nature
     if name == "grass_block" {
-        return ([0.34, 0.58, 0.24], 0.92, 0.0, [0.0; 3], 5, 6, 6, true, false, 1.8, TexturePattern::GrassTop);
+        return (
+            [0.34, 0.58, 0.24],
+            0.92,
+            0.0,
+            [0.0; 3],
+            5,
+            6,
+            6,
+            true,
+            false,
+            1.8,
+            TexturePattern::GrassTop,
+        );
     }
     if name == "moss_block" || name == "moss_carpet" {
-        return ([0.34, 0.52, 0.22], 0.92, 0.0, [0.0; 3], 5, 5, 5, full, false, 1.8, TexturePattern::GrassTop);
+        return (
+            [0.34, 0.52, 0.22],
+            0.92,
+            0.0,
+            [0.0; 3],
+            5,
+            5,
+            5,
+            full,
+            false,
+            1.8,
+            TexturePattern::GrassTop,
+        );
     }
     if name.contains("cherry_leaves") || name == "pink_petals" {
-        return ([0.92, 0.62, 0.74], 0.85, 0.0, [0.0; 3], 15, 15, 15, full, false, 2.8, TexturePattern::FoliageLeaf);
+        return (
+            [0.92, 0.62, 0.74],
+            0.85,
+            0.0,
+            [0.0; 3],
+            15,
+            15,
+            15,
+            full,
+            false,
+            2.8,
+            TexturePattern::FoliageLeaf,
+        );
     }
-    if name.contains("leaves") || name.contains("azalea") || name.contains("vine") || name.contains("grass") || name.contains("fern") {
+    if name.contains("leaves")
+        || name.contains("azalea")
+        || name.contains("vine")
+        || name.contains("grass")
+        || name.contains("fern")
+    {
         let c = if name.contains("spruce") {
             [0.20, 0.36, 0.22]
         } else if name.contains("birch") {
@@ -859,41 +1476,136 @@ fn classify_mc_material(
         } else {
             [0.25, 0.50, 0.21]
         };
-        return (c, 0.88, 0.0, [0.0; 3], 15, 15, 15, full, false, 2.5, TexturePattern::FoliageLeaf);
+        return (
+            c,
+            0.88,
+            0.0,
+            [0.0; 3],
+            15,
+            15,
+            15,
+            full,
+            false,
+            2.5,
+            TexturePattern::FoliageLeaf,
+        );
     }
-    if name.contains("dirt") || name == "mud" || name == "farmland" || name == "soul_sand" || name == "podzol" {
-        return ([0.40, 0.29, 0.19], 0.95, 0.0, [0.0; 3], 6, 6, 6, true, false, 1.1, TexturePattern::DirtSpeckle);
+    if name.contains("dirt")
+        || name == "mud"
+        || name == "farmland"
+        || name == "soul_sand"
+        || name == "podzol"
+    {
+        return (
+            [0.40, 0.29, 0.19],
+            0.95,
+            0.0,
+            [0.0; 3],
+            6,
+            6,
+            6,
+            true,
+            false,
+            1.1,
+            TexturePattern::DirtSpeckle,
+        );
     }
     if matches!(name, "poppy" | "rose_bush" | "red_tulip") {
-        return ([0.85, 0.18, 0.20], 0.75, 0.0, [0.0; 3], 15, 15, 15, false, false, 2.6, TexturePattern::FoliageLeaf);
+        return (
+            [0.85, 0.18, 0.20],
+            0.75,
+            0.0,
+            [0.0; 3],
+            15,
+            15,
+            15,
+            false,
+            false,
+            2.6,
+            TexturePattern::FoliageLeaf,
+        );
     }
     if matches!(name, "dandelion" | "sunflower") {
-        return ([0.95, 0.82, 0.20], 0.75, 0.0, [0.0; 3], 15, 15, 15, false, false, 2.6, TexturePattern::FoliageLeaf);
+        return (
+            [0.95, 0.82, 0.20],
+            0.75,
+            0.0,
+            [0.0; 3],
+            15,
+            15,
+            15,
+            false,
+            false,
+            2.6,
+            TexturePattern::FoliageLeaf,
+        );
     }
     if matches!(name, "cornflower" | "blue_orchid") {
-        return ([0.28, 0.50, 0.92], 0.75, 0.0, [0.0; 3], 15, 15, 15, false, false, 2.6, TexturePattern::FoliageLeaf);
+        return (
+            [0.28, 0.50, 0.92],
+            0.75,
+            0.0,
+            [0.0; 3],
+            15,
+            15,
+            15,
+            false,
+            false,
+            2.6,
+            TexturePattern::FoliageLeaf,
+        );
     }
 
     // Fallback textured stone
-    ([0.55, 0.55, 0.56], 0.82, 0.0, [0.0; 3], 1, 1, 1, full, false, 1.2, TexturePattern::StoneNoise)
+    (
+        [0.55, 0.55, 0.56],
+        0.82,
+        0.0,
+        [0.0; 3],
+        1,
+        1,
+        1,
+        full,
+        false,
+        1.2,
+        TexturePattern::StoneNoise,
+    )
 }
 
 fn tinted_color(name: &str, default: [f32; 3]) -> [f32; 3] {
-    if name.contains("white") { [0.92, 0.92, 0.90] }
-    else if name.contains("light_gray") { [0.64, 0.64, 0.64] }
-    else if name.contains("gray") { [0.34, 0.35, 0.37] }
-    else if name.contains("black") { [0.12, 0.12, 0.14] }
-    else if name.contains("red") { [0.68, 0.20, 0.20] }
-    else if name.contains("orange") { [0.85, 0.46, 0.16] }
-    else if name.contains("yellow") { [0.88, 0.76, 0.22] }
-    else if name.contains("lime") { [0.46, 0.78, 0.20] }
-    else if name.contains("green") { [0.26, 0.48, 0.20] }
-    else if name.contains("cyan") { [0.16, 0.56, 0.62] }
-    else if name.contains("light_blue") { [0.42, 0.72, 0.90] }
-    else if name.contains("blue") { [0.22, 0.32, 0.68] }
-    else if name.contains("purple") { [0.48, 0.24, 0.66] }
-    else if name.contains("magenta") { [0.74, 0.30, 0.68] }
-    else if name.contains("pink") { [0.90, 0.58, 0.68] }
-    else if name.contains("brown") { [0.44, 0.30, 0.20] }
-    else { default }
+    if name.contains("white") {
+        [0.92, 0.92, 0.90]
+    } else if name.contains("light_gray") {
+        [0.64, 0.64, 0.64]
+    } else if name.contains("gray") {
+        [0.34, 0.35, 0.37]
+    } else if name.contains("black") {
+        [0.12, 0.12, 0.14]
+    } else if name.contains("red") {
+        [0.68, 0.20, 0.20]
+    } else if name.contains("orange") {
+        [0.85, 0.46, 0.16]
+    } else if name.contains("yellow") {
+        [0.88, 0.76, 0.22]
+    } else if name.contains("lime") {
+        [0.46, 0.78, 0.20]
+    } else if name.contains("green") {
+        [0.26, 0.48, 0.20]
+    } else if name.contains("cyan") {
+        [0.16, 0.56, 0.62]
+    } else if name.contains("light_blue") {
+        [0.42, 0.72, 0.90]
+    } else if name.contains("blue") {
+        [0.22, 0.32, 0.68]
+    } else if name.contains("purple") {
+        [0.48, 0.24, 0.66]
+    } else if name.contains("magenta") {
+        [0.74, 0.30, 0.68]
+    } else if name.contains("pink") {
+        [0.90, 0.58, 0.68]
+    } else if name.contains("brown") {
+        [0.44, 0.30, 0.20]
+    } else {
+        default
+    }
 }

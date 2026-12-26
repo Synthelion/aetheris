@@ -31,7 +31,11 @@ pub fn compute_csm_cascade_matrix(
     radius: f32,
 ) -> Mat4 {
     let ldir = sun_dir.normalize_or_zero();
-    let up = if ldir.y.abs() > 0.98 { Vec3::Z } else { Vec3::Y };
+    let up = if ldir.y.abs() > 0.98 {
+        Vec3::Z
+    } else {
+        Vec3::Y
+    };
     let light_view_origin = Mat4::look_to_rh(Vec3::ZERO, -ldir, up);
     let texel_size = (2.0 * radius as f64) / (csm_res.max(1) as f64);
     // Snap camera position in light space to texel grid to prevent shadow swimming
@@ -252,8 +256,8 @@ pub fn create_shadow_csm_pipeline(
     let cb = vk::PipelineColorBlendStateCreateInfo::default();
     let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dy = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
-    let mut ri = vk::PipelineRenderingCreateInfo::default()
-        .depth_attachment_format(vk::Format::D32_SFLOAT);
+    let mut ri =
+        vk::PipelineRenderingCreateInfo::default().depth_attachment_format(vk::Format::D32_SFLOAT);
 
     let gp = vk::GraphicsPipelineCreateInfo::default()
         .stages(&stages)
@@ -324,11 +328,8 @@ pub fn create_gbuffer_pipeline(
         .depth_test_enable(true)
         .depth_write_enable(true)
         .depth_compare_op(vk::CompareOp::GREATER_OR_EQUAL);
-    let cba = [
-        vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA);
-        4
-    ];
+    let cba = [vk::PipelineColorBlendAttachmentState::default()
+        .color_write_mask(vk::ColorComponentFlags::RGBA); 4];
     let cb = vk::PipelineColorBlendStateCreateInfo::default().attachments(&cba);
     let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
     let dy = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);

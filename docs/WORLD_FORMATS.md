@@ -13,6 +13,20 @@ An `.aeth` world is a directory containing:
 - `sky_zones.json` (optional): cylindrical atmospheric zones (custom sky tint, elevation, dome ceiling clip).
 - `bookmarks.json` (optional): saved camera/spawn waypoints shown in the pause/title menu.
 
+## Edits and import limits
+
+Builder and RPC load the following overlays automatically:
+
+- `flat` and `showcase`: `$XDG_DATA_HOME/aetheris/edits/<name>.aethdelta` (default data root: `~/.local/share`).
+- `.aeth`: `edits.aethdelta` inside the archive directory.
+- `.schem` and `.litematic`: append `.aethdelta` to the full file name, e.g. `tower.schem.aethdelta`.
+
+Keep the overlay with its base world. Older shared fallback files cannot be matched to a world automatically. The interactive app asks whether to save, discard or cancel before leaving a modified world.
+
+Use a new directory for `--aeth-out`. The importer stages the archive next to the destination and checks it before publishing. Existing directories are rejected, even if empty.
+
+Each `.mca`, `.schem` or `.litematic` input file is limited to 256 MiB. Each decoded NBT document is limited to 128 MiB, 1,000,000 tags and depth 128. Schematics are limited to 134,217,728 voxels summed across all regions, including air. These limits do not cap total memory use across an import.
+
 ## `sky_zones.json` Format
 
 Place a JSON array in `<world>.aeth/sky_zones.json` to define per-region sky domes and CSM clip heights:

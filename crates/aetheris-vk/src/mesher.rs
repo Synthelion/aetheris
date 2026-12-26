@@ -30,8 +30,7 @@ impl VoxelVertex {
         debug_assert!(pos_q16[0] <= 512 && pos_q16[1] <= 512 && pos_q16[2] <= 512);
         debug_assert!(normal_id < 6 && ao <= 3);
         let pos_xy = (pos_q16[0] as u32) | ((pos_q16[1] as u32) << 16);
-        let pos_z_norm_ao =
-            (pos_q16[2] as u32) | ((normal_id & 7) << 16) | ((ao & 3) << 19);
+        let pos_z_norm_ao = (pos_q16[2] as u32) | ((normal_id & 7) << 16) | ((ao & 3) << 19);
         let packed_uv = (uv_q16[0] as u32) | ((uv_q16[1] as u32) << 16);
         Self {
             pos_xy,
@@ -76,17 +75,59 @@ struct FaceSpec {
 
 const FACES: [FaceSpec; 6] = [
     // 0: +X, u=+Z, v=+Y -> (+Z) x (+Y) = -X (flip)
-    FaceSpec { normal_id: 0, d_axis: 0, u_axis: 2, v_axis: 1, sign: 1, flip_winding: true },
+    FaceSpec {
+        normal_id: 0,
+        d_axis: 0,
+        u_axis: 2,
+        v_axis: 1,
+        sign: 1,
+        flip_winding: true,
+    },
     // 1: -X, u=+Z, v=+Y -> (+Z) x (+Y) = -X (matches)
-    FaceSpec { normal_id: 1, d_axis: 0, u_axis: 2, v_axis: 1, sign: -1, flip_winding: false },
+    FaceSpec {
+        normal_id: 1,
+        d_axis: 0,
+        u_axis: 2,
+        v_axis: 1,
+        sign: -1,
+        flip_winding: false,
+    },
     // 2: +Y, u=+Z, v=+X -> (+Z) x (+X) = +Y (matches)
-    FaceSpec { normal_id: 2, d_axis: 1, u_axis: 2, v_axis: 0, sign: 1, flip_winding: false },
+    FaceSpec {
+        normal_id: 2,
+        d_axis: 1,
+        u_axis: 2,
+        v_axis: 0,
+        sign: 1,
+        flip_winding: false,
+    },
     // 3: -Y, u=+Z, v=+X -> (+Z) x (+X) = +Y (flip)
-    FaceSpec { normal_id: 3, d_axis: 1, u_axis: 2, v_axis: 0, sign: -1, flip_winding: true },
+    FaceSpec {
+        normal_id: 3,
+        d_axis: 1,
+        u_axis: 2,
+        v_axis: 0,
+        sign: -1,
+        flip_winding: true,
+    },
     // 4: +Z, u=+X, v=+Y -> (+X) x (+Y) = +Z (matches)
-    FaceSpec { normal_id: 4, d_axis: 2, u_axis: 0, v_axis: 1, sign: 1, flip_winding: false },
+    FaceSpec {
+        normal_id: 4,
+        d_axis: 2,
+        u_axis: 0,
+        v_axis: 1,
+        sign: 1,
+        flip_winding: false,
+    },
     // 5: -Z, u=+X, v=+Y -> (+X) x (+Y) = +Z (flip)
-    FaceSpec { normal_id: 5, d_axis: 2, u_axis: 0, v_axis: 1, sign: -1, flip_winding: true },
+    FaceSpec {
+        normal_id: 5,
+        d_axis: 2,
+        u_axis: 0,
+        v_axis: 1,
+        sign: -1,
+        flip_winding: true,
+    },
 ];
 
 struct MeshBuilder {
@@ -121,8 +162,13 @@ impl MeshBuilder {
             self.aabb_min_q16[i] = self.aabb_min_q16[i].min(q);
             self.aabb_max_q16[i] = self.aabb_max_q16[i].max(q);
         }
-        self.vertices
-            .push(VoxelVertex::pack_q16(pos_q16, normal_id, ao, uv_q16, material_id));
+        self.vertices.push(VoxelVertex::pack_q16(
+            pos_q16,
+            normal_id,
+            ao,
+            uv_q16,
+            material_id,
+        ));
     }
 
     fn finish(self, coord: BrickCoord, lod: u8) -> BrickMesh {
@@ -173,30 +219,36 @@ pub fn sample_voxel(
     }
     if !in_x && in_y && in_z {
         if lx >= size && lx < size * 2 {
-            return neighbors[0]
-                .map_or(BlockId::AIR, |b| b.get((lx - size) as usize, ly as usize, lz as usize));
+            return neighbors[0].map_or(BlockId::AIR, |b| {
+                b.get((lx - size) as usize, ly as usize, lz as usize)
+            });
         }
         if lx < 0 && lx >= -size {
-            return neighbors[1]
-                .map_or(BlockId::AIR, |b| b.get((lx + size) as usize, ly as usize, lz as usize));
+            return neighbors[1].map_or(BlockId::AIR, |b| {
+                b.get((lx + size) as usize, ly as usize, lz as usize)
+            });
         }
     } else if in_x && !in_y && in_z {
         if ly >= size && ly < size * 2 {
-            return neighbors[2]
-                .map_or(BlockId::AIR, |b| b.get(lx as usize, (ly - size) as usize, lz as usize));
+            return neighbors[2].map_or(BlockId::AIR, |b| {
+                b.get(lx as usize, (ly - size) as usize, lz as usize)
+            });
         }
         if ly < 0 && ly >= -size {
-            return neighbors[3]
-                .map_or(BlockId::AIR, |b| b.get(lx as usize, (ly + size) as usize, lz as usize));
+            return neighbors[3].map_or(BlockId::AIR, |b| {
+                b.get(lx as usize, (ly + size) as usize, lz as usize)
+            });
         }
     } else if in_x && in_y && !in_z {
         if lz >= size && lz < size * 2 {
-            return neighbors[4]
-                .map_or(BlockId::AIR, |b| b.get(lx as usize, ly as usize, (lz - size) as usize));
+            return neighbors[4].map_or(BlockId::AIR, |b| {
+                b.get(lx as usize, ly as usize, (lz - size) as usize)
+            });
         }
         if lz < 0 && lz >= -size {
-            return neighbors[5]
-                .map_or(BlockId::AIR, |b| b.get(lx as usize, ly as usize, (lz + size) as usize));
+            return neighbors[5].map_or(BlockId::AIR, |b| {
+                b.get(lx as usize, ly as usize, (lz + size) as usize)
+            });
         }
     }
     BlockId::AIR
@@ -304,14 +356,9 @@ fn emit_box_q16(
         for (pos, uv) in ordered {
             builder.push_vertex(pos, spec.normal_id, 3, uv, material_id);
         }
-        builder.indices.extend_from_slice(&[
-            base,
-            base + 1,
-            base + 2,
-            base,
-            base + 2,
-            base + 3,
-        ]);
+        builder
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 }
 
@@ -325,18 +372,27 @@ fn emit_non_cubic_shape(
         BlockShape::FullCube => {}
         BlockShape::Slab { top } => {
             if top {
-                emit_box_q16(builder, voxel_origin_q16, [0, 8, 0], [16, 16, 16], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [0, 8, 0],
+                    [16, 16, 16],
+                    material_id,
+                );
             } else {
-                emit_box_q16(builder, voxel_origin_q16, [0, 0, 0], [16, 8, 16], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [0, 0, 0],
+                    [16, 8, 16],
+                    material_id,
+                );
             }
         }
         BlockShape::Stair { facing, top } => {
             // Full-width base slab
-            let (base_y0, base_y1, riser_y0, riser_y1) = if top {
-                (8, 16, 0, 8)
-            } else {
-                (0, 8, 8, 16)
-            };
+            let (base_y0, base_y1, riser_y0, riser_y1) =
+                if top { (8, 16, 0, 8) } else { (0, 8, 8, 16) };
             emit_box_q16(
                 builder,
                 voxel_origin_q16,
@@ -375,38 +431,98 @@ fn emit_non_cubic_shape(
             );
             // North (-Z)
             if (mask & 1) != 0 {
-                emit_box_q16(builder, voxel_origin_q16, [6, 0, 0], [10, 14, c_min], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [6, 0, 0],
+                    [10, 14, c_min],
+                    material_id,
+                );
             }
             // South (+Z)
             if (mask & 2) != 0 {
-                emit_box_q16(builder, voxel_origin_q16, [6, 0, c_max], [10, 14, 16], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [6, 0, c_max],
+                    [10, 14, 16],
+                    material_id,
+                );
             }
             // East (+X)
             if (mask & 4) != 0 {
-                emit_box_q16(builder, voxel_origin_q16, [c_max, 0, 6], [16, 14, 10], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [c_max, 0, 6],
+                    [16, 14, 10],
+                    material_id,
+                );
             }
             // West (-X)
             if (mask & 8) != 0 {
-                emit_box_q16(builder, voxel_origin_q16, [0, 0, 6], [c_min, 14, 10], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [0, 0, 6],
+                    [c_min, 14, 10],
+                    material_id,
+                );
             }
         }
         BlockShape::PaneOrBar { mask } => {
-            emit_box_q16(builder, voxel_origin_q16, [7, 0, 7], [9, 16, 9], material_id);
+            emit_box_q16(
+                builder,
+                voxel_origin_q16,
+                [7, 0, 7],
+                [9, 16, 9],
+                material_id,
+            );
             if (mask & 1) != 0 {
-                emit_box_q16(builder, voxel_origin_q16, [7, 0, 0], [9, 16, 7], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [7, 0, 0],
+                    [9, 16, 7],
+                    material_id,
+                );
             }
             if (mask & 2) != 0 {
-                emit_box_q16(builder, voxel_origin_q16, [7, 0, 9], [9, 16, 16], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [7, 0, 9],
+                    [9, 16, 16],
+                    material_id,
+                );
             }
             if (mask & 4) != 0 {
-                emit_box_q16(builder, voxel_origin_q16, [9, 0, 7], [16, 16, 9], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [9, 0, 7],
+                    [16, 16, 9],
+                    material_id,
+                );
             }
             if (mask & 8) != 0 {
-                emit_box_q16(builder, voxel_origin_q16, [0, 0, 7], [7, 16, 9], material_id);
+                emit_box_q16(
+                    builder,
+                    voxel_origin_q16,
+                    [0, 0, 7],
+                    [7, 16, 9],
+                    material_id,
+                );
             }
         }
         BlockShape::SmallDeco => {
-            emit_box_q16(builder, voxel_origin_q16, [4, 0, 4], [12, 10, 12], material_id);
+            emit_box_q16(
+                builder,
+                voxel_origin_q16,
+                [4, 0, 4],
+                [12, 10, 12],
+                material_id,
+            );
         }
     }
 }
@@ -767,26 +883,16 @@ mod tests {
             let id = reg.register_mc_state(mc_state);
             let mut brick = Brick::new_uniform(BlockId::AIR);
             brick.set(4, 4, 4, id);
-            let mesh = mesh_brick_with_neighbors(
-                &brick,
-                [None; 6],
-                BrickCoord::new(0, 0, 0),
-                0,
-                &reg,
-            );
+            let mesh =
+                mesh_brick_with_neighbors(&brick, [None; 6], BrickCoord::new(0, 0, 0), 0, &reg);
             assert_ccw_winding(&mesh);
             assert!(mesh.aabb_min[0] >= 4.0 && mesh.aabb_max[0] <= 5.0);
             assert!(mesh.aabb_min[1] >= 4.0 && mesh.aabb_max[1] <= 5.0);
             assert!(mesh.aabb_min[2] >= 4.0 && mesh.aabb_max[2] <= 5.0);
 
             // At lod > 0, non-cubic post-pass is skipped
-            let lod1_mesh = mesh_brick_with_neighbors(
-                &brick,
-                [None; 6],
-                BrickCoord::new(0, 0, 0),
-                1,
-                &reg,
-            );
+            let lod1_mesh =
+                mesh_brick_with_neighbors(&brick, [None; 6], BrickCoord::new(0, 0, 0), 1, &reg);
             assert!(lod1_mesh.vertices.is_empty());
             assert!(lod1_mesh.indices.is_empty());
         }
@@ -800,13 +906,8 @@ mod tests {
         let mut pos_x_nbr = Brick::new_uniform(BlockId::AIR);
         pos_x_nbr.set(0, 10, 10, BlockId::STONE);
 
-        let mesh_unculled = mesh_brick_with_neighbors(
-            &brick,
-            [None; 6],
-            BrickCoord::new(0, 0, 0),
-            0,
-            &reg,
-        );
+        let mesh_unculled =
+            mesh_brick_with_neighbors(&brick, [None; 6], BrickCoord::new(0, 0, 0), 0, &reg);
         let mesh_culled = mesh_brick_with_neighbors(
             &brick,
             [Some(&pos_x_nbr), None, None, None, None, None],

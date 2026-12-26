@@ -11,11 +11,12 @@ use aetheris_world::{AethStreamWorld, EditAction, EditHistory, raycast_voxel};
 use glam::DVec3;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
-use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::net::{TcpListener, ToSocketAddrs};
+use std::path::Path;
 use std::time::Instant;
 
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_FILL_BOX_BLOCKS: i128 = 1_000_000;
 const MAX_READ_REGION_BLOCKS: i128 = 65_536;
 
@@ -196,8 +197,13 @@ impl RpcRenderBackend for VkRpcBackend {
             self.renderer.invalidate_lod_nodes(&dirty);
         }
         self.renderer.enable_hiz = state.enable_hiz;
-        self.renderer
-            .sync_lod_world(&self.ctx, &mut state.world, &state.camera, sse, usize::MAX)?;
+        self.renderer.sync_lod_world(
+            &self.ctx,
+            &mut state.world,
+            &state.camera,
+            sse,
+            usize::MAX,
+        )?;
 
         let sun_dir = sun_dir_from_angles(state.sun_elev, state.sun_azim);
         let total_frames = frames.max(2);
@@ -336,6 +342,14 @@ pub fn run_rpc_stdio(
     Ok(())
 }
 
+fn bind_loopback(addr: &str) -> Result<TcpListener, String> {
+    let addresses: Vec<_> = addr.to_socket_addrs().map_err(|e| e.to_string())?.collect();
+    if addresses.is_empty() || addresses.iter().any(|a| !a.ip().is_loopback()) {
+        return Err("RPC TCP requires a loopback address, e.g. 127.0.0.1:7878".into());
+    }
+    TcpListener::bind(addresses.as_slice()).map_err(|e| format!("bind {addr}: {e}"))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_rpc_tcp(
     addr: &str,
@@ -353,8 +367,7 @@ pub fn run_rpc_tcp(
     sse: f32,
     enable_hiz: bool,
 ) -> Result<(), String> {
-    let listener =
-        TcpListener::bind(addr).map_err(|e| format!("TcpListener::bind('{addr}') failed: {e}"))?;
+    let listener = bind_loopback(addr)?;
     let mut backend = VkRpcBackend::new(
         &mut world,
         &camera,
@@ -399,7 +412,8 @@ pub fn run_rpc_tcp(
         let mut reader = BufReader::new(read_stream);
         let mut writer = BufWriter::new(stream);
 
-        if let Err(e) = serve_line_stream(&mut reader, &mut writer, &mut state, Some(&mut backend)) {
+        if let Err(e) = serve_line_stream(&mut reader, &mut writer, &mut state, Some(&mut backend))
+        {
             eprintln!("RPC TCP client session error: {e}");
         }
         if state.shutdown_requested {
@@ -417,22 +431,33 @@ fn serve_line_stream<R: BufRead, W: Write>(
     state: &mut RpcState,
     mut backend: Option<&mut dyn RpcRenderBackend>,
 ) -> Result<(), String> {
-    let mut line = String::new();
+    let mut line = Vec::new();
     loop {
         line.clear();
         let n = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("RPC read_line failed: {e}"))?;
+            .by_ref()
+            .take(MAX_REQUEST_BYTES as u64 + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(|e| format!("RPC read failed: {e}"))?;
         if n == 0 {
             break;
         }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let response = match backend {
-            Some(ref mut b) => handle_json_rpc_line(state, Some(*b), trimmed),
-            None => handle_json_rpc_line(state, None, trimmed),
+        let response = if n > MAX_REQUEST_BYTES {
+            if !line.ends_with(b"\n") {
+                reader.skip_until(b'\n').map_err(|e| e.to_string())?;
+            }
+            err_response(Value::Null, -32600, "request exceeds 1 MiB")
+        } else if let Ok(text) = std::str::from_utf8(&line) {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            match backend {
+                Some(ref mut b) => handle_json_rpc_line(state, Some(*b), trimmed),
+                None => handle_json_rpc_line(state, None, trimmed),
+            }
+        } else {
+            err_response(Value::Null, -32700, "invalid UTF-8")
         };
         writer
             .write_all(response.as_bytes())
@@ -539,6 +564,23 @@ fn resolve_block_value(world: &AethStreamWorld, v: &Value) -> Result<BlockId, (i
         .ok_or_else(|| invalid_params(format!("Unknown block '{spec}'")))
 }
 
+fn output_path<'a>(name: &'a str, ext: &str) -> Result<&'a Path, (i64, String)> {
+    let path = Path::new(name);
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+    {
+        return Err(invalid_params(format!("expected a .{ext} output path")));
+    }
+    Ok(path)
+}
+
+fn validate_block_pos([x, y, z]: [i64; 3]) -> Result<(), (i64, String)> {
+    aetheris_core::split_block_coord(x, y, z)
+        .map(|_| ())
+        .ok_or_else(|| invalid_params("coordinate outside the i32 brick grid"))
+}
+
 fn dispatch_method(
     state: &mut RpcState,
     backend: Option<&mut dyn RpcRenderBackend>,
@@ -573,6 +615,7 @@ fn dispatch_method(
                 z: i64,
             }
             let p: Params = parse_params(params)?;
+            validate_block_pos([p.x, p.y, p.z])?;
             let id = state.world.get_block(p.x, p.y, p.z);
             let name = state.world.registry().get(id).name.clone();
             Ok(json!({
@@ -590,6 +633,7 @@ fn dispatch_method(
                 block: Value,
             }
             let p: Params = parse_params(params)?;
+            validate_block_pos([p.x, p.y, p.z])?;
             let new_id = resolve_block_value(&state.world, &p.block)?;
             let changes = state.world.apply_block_edits(&[([p.x, p.y, p.z], new_id)]);
             if let Some(&(_, old_id, applied_new)) = changes.first() {
@@ -627,6 +671,8 @@ fn dispatch_method(
                 p.min[1].max(p.max[1]),
                 p.min[2].max(p.max[2]),
             ];
+            validate_block_pos(p.min)?;
+            validate_block_pos(p.max)?;
             let vol = (hi[0] as i128 - lo[0] as i128 + 1)
                 .saturating_mul(hi[1] as i128 - lo[1] as i128 + 1)
                 .saturating_mul(hi[2] as i128 - lo[2] as i128 + 1);
@@ -661,6 +707,8 @@ fn dispatch_method(
                 p.min[1].max(p.max[1]),
                 p.min[2].max(p.max[2]),
             ];
+            validate_block_pos(p.min)?;
+            validate_block_pos(p.max)?;
             let sx = hi[0] as i128 - lo[0] as i128 + 1;
             let sy = hi[1] as i128 - lo[1] as i128 + 1;
             let sz = hi[2] as i128 - lo[2] as i128 + 1;
@@ -693,11 +741,16 @@ fn dispatch_method(
                 hit_water: Option<bool>,
             }
             let p: Params = parse_params(params)?;
+            validate_block_pos(p.origin.map(|v| v.floor() as i64))?;
+            let max_dist = p.max_dist.unwrap_or(128.0);
+            if !(0.0..=1_000_000.0).contains(&max_dist) {
+                return Err(invalid_params("max_dist must be in 0..=1000000"));
+            }
             let hit = raycast_voxel(
                 &mut state.world,
                 DVec3::from_array(p.origin),
                 DVec3::from_array(p.dir),
-                p.max_dist.unwrap_or(128.0),
+                max_dist,
                 p.hit_water.unwrap_or(false),
             );
             serde_json::to_value(hit).map_err(|e| (-32603, format!("serialize failed: {e}")))
@@ -726,12 +779,12 @@ fn dispatch_method(
             }
             let p: Params = parse_params(params)?;
             let target = match p.path {
-                Some(s) if !s.trim().is_empty() => PathBuf::from(s),
+                Some(s) if !s.trim().is_empty() => output_path(&s, "aethdelta")?.to_owned(),
                 _ => state
                     .world
-                    .source_dir()
-                    .map(|d| d.join("edits.aethdelta"))
-                    .unwrap_or_else(|| PathBuf::from("worlds/edits.aethdelta")),
+                    .edits_path()
+                    .ok_or_else(|| invalid_params("no default save path"))?
+                    .to_owned(),
             };
             let saved_bricks = state
                 .world
@@ -754,6 +807,7 @@ fn dispatch_method(
             }
             let p: Params = parse_params(params)?;
             if let Some(pos) = p.pos {
+                validate_block_pos(pos.map(|v| v.floor() as i64))?;
                 state.camera.pos = DVec3::from_array(pos);
             }
             if let Some(target) = p.target {
@@ -808,9 +862,7 @@ fn dispatch_method(
                 state.quality.enable_auto_exposure = false;
                 quality_dirty = true;
             }
-            if quality_dirty
-                && let Some(ren) = backend
-            {
+            if quality_dirty && let Some(ren) = backend {
                 ren.apply_quality(state.quality, state.manual_exposure)
                     .map_err(|e| (-32000, e))?;
             }
@@ -831,12 +883,16 @@ fn dispatch_method(
                 sse: Option<f32>,
             }
             let p: Params = parse_params(params)?;
-            let ren = backend
-                .ok_or_else(|| (-32000, "GPU render backend unavailable".to_string()))?;
+            let path = output_path(&p.path, "png")?;
             let frames = p.frames.unwrap_or(12).max(2);
+            if frames > 4096 {
+                return Err(invalid_params("frames exceeds 4096"));
+            }
+            let ren =
+                backend.ok_or_else(|| (-32000, "GPU render backend unavailable".to_string()))?;
             let sse = p.sse.unwrap_or(state.sse);
             let telemetry = ren
-                .render_screenshot(state, Path::new(&p.path), frames, sse)
+                .render_screenshot(state, path, frames, sse)
                 .map_err(|e| (-32000, e))?;
             Ok(json!({
                 "path": p.path,
@@ -902,13 +958,68 @@ mod tests {
     }
 
     #[test]
+    fn rpc_rejects_nonlocal_addresses_and_wrong_output_types() {
+        assert!(bind_loopback("0.0.0.0:0").is_err());
+        assert!(bind_loopback("[::]:0").is_err());
+        assert!(output_path("manifest.json", "aethdelta").is_err());
+        assert!(output_path("shot.PNG", "png").is_ok());
+    }
+
+    #[test]
+    fn bad_frames_do_not_desynchronize_rpc() {
+        let mut input = vec![b' '; MAX_REQUEST_BYTES + 2];
+        input.extend_from_slice(b"\n\xff\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n");
+        let mut out = Vec::new();
+        serve_line_stream(
+            &mut input.as_slice(),
+            &mut out,
+            &mut make_test_state(),
+            None,
+        )
+        .unwrap();
+        let replies: Vec<Value> = serde_json::Deserializer::from_slice(&out)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(replies.len(), 3);
+        assert_eq!(replies[0]["error"]["code"], -32600);
+        assert_eq!(replies[1]["error"]["code"], -32700);
+        assert!(replies[2]["result"].is_object());
+    }
+
+    #[test]
+    fn coordinates_cannot_alias_another_brick() {
+        let mut state = make_test_state();
+        for method in [
+            "world.set_block",
+            "world.get_block",
+            "world.fill_box",
+            "world.read_region",
+        ] {
+            let x = 1_i64 << 37;
+            let response = call(
+                &mut state,
+                json!({
+                    "jsonrpc":"2.0", "id":1, "method":method,
+                    "params":{"x":x, "y":0, "z":0, "block":"gold", "min":[x,0,0], "max":[x,0,0]}
+                }),
+            );
+            assert_eq!(response["error"]["code"], -32602);
+        }
+        assert_eq!(state.world.edit_epoch(), 0);
+    }
+
+    #[test]
     fn json_rpc_errors_and_ping_work() {
         let mut state = make_test_state();
         let bad_json: Value =
             serde_json::from_str(&handle_json_rpc_line(&mut state, None, "{not json")).unwrap();
         assert_eq!(bad_json["error"]["code"], -32700);
 
-        let bad_ver = call(&mut state, json!({"jsonrpc": "1.0", "id": 1, "method": "ping"}));
+        let bad_ver = call(
+            &mut state,
+            json!({"jsonrpc": "1.0", "id": 1, "method": "ping"}),
+        );
         assert_eq!(bad_ver["error"]["code"], -32600);
 
         let missing = call(
@@ -917,7 +1028,10 @@ mod tests {
         );
         assert_eq!(missing["error"]["code"], -32601);
 
-        let ping = call(&mut state, json!({"jsonrpc": "2.0", "id": "p1", "method": "ping"}));
+        let ping = call(
+            &mut state,
+            json!({"jsonrpc": "2.0", "id": "p1", "method": "ping"}),
+        );
         assert_eq!(ping["id"], "p1");
         assert_eq!(ping["result"]["engine"], "Aetheris");
         assert_eq!(ping["result"]["version"], env!("CARGO_PKG_VERSION"));
@@ -928,7 +1042,10 @@ mod tests {
     fn world_editing_raycast_undo_redo_and_camera_work_without_vulkan() {
         let mut state = make_test_state();
 
-        let info = call(&mut state, json!({"jsonrpc": "2.0", "id": 1, "method": "world.info"}));
+        let info = call(
+            &mut state,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "world.info"}),
+        );
         assert_eq!(info["result"]["name"], "rpc_unit_test");
 
         // world.set_block with string alias & numeric ID
@@ -970,7 +1087,10 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 7, "method": "world.read_region", "params": {"min": [0, 1, 0], "max": [1, 2, 1]}}),
         );
         assert_eq!(region["result"]["size"], json!([2, 2, 2]));
-        assert_eq!(region["result"]["blocks"], json!([13, 13, 13, 13, 13, 13, 13, 13]));
+        assert_eq!(
+            region["result"]["blocks"],
+            json!([13, 13, 13, 13, 13, 13, 13, 13])
+        );
 
         // world.raycast hits the filled crystal pillar
         let ray = call(
@@ -981,12 +1101,18 @@ mod tests {
         assert_eq!(ray["result"]["block_id"], 13);
 
         // Undo fill_box -> blocks return to air; Redo restores them
-        let undo = call(&mut state, json!({"jsonrpc": "2.0", "id": 9, "method": "world.undo"}));
+        let undo = call(
+            &mut state,
+            json!({"jsonrpc": "2.0", "id": 9, "method": "world.undo"}),
+        );
         assert_eq!(undo["result"]["undone_blocks"], 8);
         assert_eq!(undo["result"]["undo_remaining"], 1);
         assert_eq!(state.world.get_block(0, 1, 0), BlockId::AIR);
 
-        let redo = call(&mut state, json!({"jsonrpc": "2.0", "id": 10, "method": "world.redo"}));
+        let redo = call(
+            &mut state,
+            json!({"jsonrpc": "2.0", "id": 10, "method": "world.redo"}),
+        );
         assert_eq!(redo["result"]["redone_blocks"], 8);
         assert_eq!(redo["result"]["redo_remaining"], 0);
         assert_eq!(state.world.get_block(0, 1, 0), BlockId(13));
@@ -1007,7 +1133,10 @@ mod tests {
         assert_eq!(env["result"]["preset"], "Ultra");
         assert!((env["result"]["exposure"].as_f64().unwrap() - 1.4).abs() < 1e-5);
 
-        let metrics = call(&mut state, json!({"jsonrpc": "2.0", "id": 13, "method": "metrics.get"}));
+        let metrics = call(
+            &mut state,
+            json!({"jsonrpc": "2.0", "id": 13, "method": "metrics.get"}),
+        );
         assert_eq!(metrics["result"]["gpu_name"], "headless-test-gpu");
 
         let delta_path = std::env::temp_dir().join("aetheris_rpc_test_edits.aethdelta");

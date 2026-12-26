@@ -405,8 +405,7 @@ mod tests {
             }
         }
         vw.compact_all();
-        let mut world =
-            AethStreamWorld::from_voxel_world(vw, MaterialRegistry::new(), "wall_test");
+        let mut world = AethStreamWorld::from_voxel_world(vw, MaterialRegistry::new(), "wall_test");
 
         let mut physics = PlayerPhysics::default();
         let mut camera = Camera {

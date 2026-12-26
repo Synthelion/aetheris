@@ -22,10 +22,12 @@
   <img src="docs/screenshots/colonnade_shadows.jpg" alt="Colonnade Shadows and Lighting" width="49%"/>
 </p>
 
+**Experimental:** Aetheris is under development. The archive format and RPC API may change before a stable release.
+
 ## Features
 
-- **64-bit coordinates (`i64` / `f64`)**: removes vertical height limits and uses camera-relative `f32` origin shifting with infinite Reverse-Z depth (`VK_FORMAT_D32_SFLOAT`).
-- **Silhouette-preserving Mega-LOD (`LOD0`..`LOD6`)**: sparse `32^3` uniform/paletted bricks with LZ4 compression, coverage-preserving downsampling, zero-hole atomic parent/child swaps, background async meshing, and GPU frustum + Reverse-Z Hi-Z indirect culling (`vkCmdDrawIndexedIndirectCount`).
+- **Coordinates**: `i64` block positions on an `i32` brick grid, `f64` camera space, camera-relative `f32` rendering and infinite Reverse-Z depth (`VK_FORMAT_D32_SFLOAT`).
+- **Silhouette-preserving Mega-LOD (`LOD0`..`LOD5`)**: sparse `32^3` uniform/paletted bricks with LZ4 compression, coverage-preserving downsampling, zero-hole atomic parent/child swaps, background async meshing, and GPU frustum + Reverse-Z Hi-Z indirect culling (`vkCmdDrawIndexedIndirectCount`).
 - **Vulkan 1.3 render pipeline**:
   - Hillaire sky transmittance, multi-scattering, sky-view, and 3D aerial perspective LUTs.
   - Half-resolution temporal 3D volumetric cumulus and cirrus clouds.
@@ -56,7 +58,7 @@ Additional documentation:
 ## Prerequisites
 
 - **Rust**: stable toolchain (2024 edition)
-- **Vulkan 1.3 GPU & driver**: NVIDIA, AMD, or Intel Vulkan 1.3 ICD
+- **Vulkan 1.3**: a loader and driver with dynamic rendering, synchronization2, multiDrawIndirect, drawIndirectCount, drawIndirectFirstInstance, shaderClipDistance and shaderDemoteToHelperInvocation.
 - **Shader compiler**: `glslc` (from `shaderc` or the Vulkan SDK) in `PATH` (or set `GLSLC`)
 - **Linux windowing libraries** (Wayland + X11):
 
@@ -71,14 +73,29 @@ sudo apt install glslc libvulkan-dev libwayland-dev libxkbcommon-dev libx11-dev 
 sudo dnf install glslc vulkan-loader-devel wayland-devel libxkbcommon-devel libX11-devel libXcursor-devel libXi-devel libXrandr-devel
 ```
 
+## Tested hardware
+
+| Linux x86_64 | Coverage |
+| --- | --- |
+| NVIDIA GeForce RTX 3050 | Interactive and headless rendering, synchronization validation on all four presets (headless) |
+| Mesa Lavapipe (CPU) | Headless rendering only; not a performance target |
+| AMD RADV / Intel ANV | Not yet verified |
+
+## Known limitations
+
+- Block coordinates range from -68,719,476,736 to 68,719,476,735 on each axis. The six LOD levels use voxels from 1 to 32 m.
+- Import requires a new output directory. Keep backups. Builder edits are separate from the base world; see [save locations and import limits](docs/WORLD_FORMATS.md).
+- RPC is for trusted local clients only. It has no authentication and can write files. Prefer [stdio](docs/RPC_API.md).
+- Only Linux x86_64 has been tested. A Vulkan 1.3 version string alone does not guarantee all required features.
+
 ## Build and Run
 
 ```bash
 # Run workspace unit and Vulkan headless tests
-cargo test --workspace
+cargo test --workspace --locked
 
 # Build optimized release binary
-cargo build --release
+cargo build --release --locked
 
 # Launch Main Menu / World Switcher (scans XDG world dirs and ./worlds)
 ./target/release/aetheris --menu --width 1920 --height 1080 --preset high
@@ -100,6 +117,18 @@ cargo build --release
 
 # Headless JSON-RPC 2.0 API (stdin/stdout)
 ./target/release/aetheris --rpc-stdio --world showcase --width 1280 --height 720
+```
+
+### Explore the Floating Citadel
+
+Run `./target/release/aetheris --world showcase --menu`. Open **Waypoints & Teleport** and select **Go** to visit the Reflecting Court, West Gallery, Crystal Hall, Eastern Falls or High Gardens. Press `Esc` to choose another view. No world download or resource pack is required.
+
+To reproduce the sunset view above with an unedited world:
+
+```bash
+./target/release/aetheris --world showcase --headless --width 1920 --height 1080 \
+  --camera 47,57,171 --target 0,33,0 --sun-elevation 9 --sun-azimuth 210 \
+  --preset high --frames 30 --screenshot citadel.png
 ```
 
 ### Controls
@@ -138,4 +167,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Aetheris source code is licensed under the [MIT License](LICENSE). Dependencies retain their own licenses. Binary redistributors must include the applicable notices, including the font licenses in `epaint_default_fonts` (MIT, OFL 1.1 and Ubuntu Font Licence 1.0).

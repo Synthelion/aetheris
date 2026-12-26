@@ -7,7 +7,8 @@ pub mod memory;
 pub mod quality;
 
 pub use block::{
-    BlockId, BlockShape, MaterialDef, MaterialGpu, MaterialRegistry, PaletteManifest, TexturePattern,
+    BlockId, BlockShape, MaterialDef, MaterialGpu, MaterialRegistry, PaletteManifest,
+    TexturePattern,
 };
 pub use camera::Camera;
 pub use coords::{

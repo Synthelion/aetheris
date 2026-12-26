@@ -19,6 +19,7 @@ build() {
 package() {
     local root_dir
     root_dir="$(cd "${startdir}/.." && pwd)"
+    install -Dm644 "${root_dir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
     install -Dm755 "${root_dir}/target/release/aetheris" "${pkgdir}/usr/bin/aetheris"
     install -Dm644 "${startdir}/aetheris.desktop" "${pkgdir}/usr/share/applications/aetheris.desktop"
     install -Dm644 "${startdir}/aetheris.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/aetheris.svg"

@@ -13,14 +13,15 @@ You need:
 Run tests and checks before opening a PR:
 
 ```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo test --workspace --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
 ```
 
-Note: some tests in `aetheris-vk` and `aetheris-app` create a headless Vulkan 1.3 context (`VkContext::new_headless()`). On machines without a Vulkan ICD, run the CPU-only crate tests instead:
+The renderer tests in `aetheris-vk` require a Vulkan ICD. Without one, run the CPU tests, including the application:
 
 ```bash
-cargo test -p aetheris-core -p aetheris-world -p aetheris-gfx
+cargo test --workspace --locked --exclude aetheris-vk
 ```
 
 ## Guidelines

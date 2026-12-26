@@ -8,7 +8,42 @@ use crate::world::VoxelWorld;
 use aetheris_core::{BRICK_VOLUME, BlockId, BrickCoord, MaterialRegistry};
 use ahash::AHashMap;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
+
+const MAX_SCHEMATIC_VOXELS: u64 = 128 * 1024 * 1024;
+
+fn read_import_file(path: &Path) -> Result<Vec<u8>, String> {
+    const LIMIT: u64 = 256 * 1024 * 1024;
+    let mut data = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut data))
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    if data.len() as u64 > LIMIT {
+        return Err(format!("{} exceeds 256 MiB", path.display()));
+    }
+    Ok(data)
+}
+
+fn schematic_volume(origin: [i64; 3], size: [i64; 3]) -> Result<u64, String> {
+    let mut volume = 1u64;
+    for (start, delta) in origin.into_iter().zip(size) {
+        volume = volume
+            .checked_mul(delta.unsigned_abs())
+            .filter(|&n| n <= MAX_SCHEMATIC_VOXELS)
+            .ok_or("schematic volume exceeds limit")?;
+        let end = start
+            .checked_add(delta - delta.signum())
+            .ok_or("schematic coordinate overflow")?;
+        if [start, end]
+            .iter()
+            .any(|&v| aetheris_core::split_block_coord(v, 0, 0).is_none())
+        {
+            return Err("schematic outside brick grid".into());
+        }
+    }
+    Ok(volume)
+}
 
 /// Format a Minecraft blockstate NBT compound (`Name` + optional `Properties`) into canonical
 /// sorted `Name[k1=v1,k2=v2,...]` form.
@@ -66,11 +101,8 @@ pub fn import_mca_region_file(
     path: &Path,
     registry: &mut MaterialRegistry,
 ) -> Result<(AHashMap<BrickCoord, Brick>, u64), String> {
-    let data = fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    if data.is_empty() {
-        return Ok((AHashMap::new(), 0));
-    }
-    if data.len() < 4096 {
+    let data = read_import_file(path)?;
+    if data.len() < 8192 {
         return Err(format!(
             "truncated .mca header in {} ({} bytes)",
             path.display(),
@@ -100,13 +132,16 @@ pub fn import_mca_region_file(
                     ]);
                     let off_sectors = (entry >> 8) as usize;
                     let sector_count = (entry & 0xFF) as usize;
-                    if off_sectors == 0 || sector_count == 0 {
+                    if entry == 0 {
                         continue;
                     }
 
                     let byte_off = off_sectors * 4096;
-                    if byte_off + 5 > data.len() {
-                        continue;
+                    if off_sectors < 2 || sector_count == 0 || byte_off + 5 > data.len() {
+                        return Err(format!(
+                            "invalid chunk location {slot} in {}",
+                            path.display()
+                        ));
                     }
                     let length = u32::from_be_bytes([
                         data[byte_off],
@@ -114,14 +149,11 @@ pub fn import_mca_region_file(
                         data[byte_off + 2],
                         data[byte_off + 3],
                     ]) as usize;
-                    if length <= 1 {
-                        continue;
+                    let payload_end = byte_off + 4 + length;
+                    if length <= 1 || length + 4 > sector_count * 4096 || payload_end > data.len() {
+                        return Err(format!("invalid chunk length {slot} in {}", path.display()));
                     }
                     let comp_type = data[byte_off + 4];
-                    let payload_end = (byte_off + 4 + length).min(data.len());
-                    if byte_off + 5 >= payload_end {
-                        continue;
-                    }
                     let payload = &data[byte_off + 5..payload_end];
 
                     let (_, root) = match comp_type {
@@ -137,11 +169,13 @@ pub fn import_mca_region_file(
                     };
 
                     let chunk = root.get("Level").unwrap_or(&root);
-                    let Some(chunk_x) = chunk.get("xPos").and_then(|v| v.as_i32()).map(|v| v as i64)
+                    let Some(chunk_x) =
+                        chunk.get("xPos").and_then(|v| v.as_i32()).map(|v| v as i64)
                     else {
                         continue;
                     };
-                    let Some(chunk_z) = chunk.get("zPos").and_then(|v| v.as_i32()).map(|v| v as i64)
+                    let Some(chunk_z) =
+                        chunk.get("zPos").and_then(|v| v.as_i32()).map(|v| v as i64)
                     else {
                         continue;
                     };
@@ -257,9 +291,9 @@ pub fn import_mca_region_file(
                                             break;
                                         }
                                         let bit_off = (idx % vals_per_long) * bits;
-                                        let pal_idx =
-                                            ((data_longs[long_idx] as u64 >> bit_off) & mask)
-                                                as usize;
+                                        let pal_idx = ((data_longs[long_idx] as u64 >> bit_off)
+                                            & mask)
+                                            as usize;
                                         let bid =
                                             pal_ids.get(pal_idx).copied().unwrap_or(BlockId::AIR);
                                         if !bid.is_air() {
@@ -280,16 +314,16 @@ pub fn import_mca_region_file(
                                             break;
                                         }
                                         let bit_off = (idx % vals_per_long) * bits;
-                                        let pal_idx =
-                                            ((data_longs[long_idx] as u64 >> bit_off) & mask)
-                                                as usize;
+                                        let pal_idx = ((data_longs[long_idx] as u64 >> bit_off)
+                                            & mask)
+                                            as usize;
                                         let bid =
                                             pal_ids.get(pal_idx).copied().unwrap_or(BlockId::AIR);
                                         if !bid.is_air() {
                                             non_air_blocks += 1;
-                                            let brick = bricks
-                                                .entry(coord)
-                                                .or_insert_with(|| Brick::new_uniform(BlockId::AIR));
+                                            let brick = bricks.entry(coord).or_insert_with(|| {
+                                                Brick::new_uniform(BlockId::AIR)
+                                            });
                                             brick.set(ox + x, oy + y, oz + z, bid);
                                         }
                                     }
@@ -321,7 +355,7 @@ pub fn load_schem_file(
     path: &Path,
     registry: &mut MaterialRegistry,
 ) -> Result<(VoxelWorld, [i64; 3], [i64; 3]), String> {
-    let raw = fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let raw = read_import_file(path)?;
     let (_, root) = parse_auto_nbt(&raw)?;
 
     // Sponge v3 wraps schematic fields inside `"Schematic"`, whereas v2 puts them at root.
@@ -347,6 +381,7 @@ pub fn load_schem_file(
     }
 
     let offset = extract_schem_offset(schem);
+    let volume = schematic_volume(offset, [width, height, length])?;
 
     // v3 uses `Blocks.Palette` + `Blocks.Data`; v2 uses `Palette` + `BlockData`.
     let (palette_nbt, data_bytes) = if let Some(blocks) = schem.get("Blocks") {
@@ -371,21 +406,16 @@ pub fn load_schem_file(
         (pal, data)
     };
 
-    let mut max_pal_id = 0usize;
-    for val in palette_nbt.values() {
-        if let Some(id) = val.as_i32()
-            && id >= 0
-        {
-            max_pal_id = max_pal_id.max(id as usize);
-        }
+    if volume > data_bytes.len() as u64 {
+        return Err("truncated schematic block data".into());
     }
-    let mut pal_lookup = vec![BlockId::AIR; max_pal_id + 1];
+    let mut pal_lookup = AHashMap::with_capacity(palette_nbt.len());
     for (state_str, val) in palette_nbt {
-        if let Some(id) = val.as_i32()
-            && id >= 0
-        {
-            pal_lookup[id as usize] = registry.register_mc_state(state_str);
-        }
+        let id = val
+            .as_i32()
+            .filter(|&n| n >= 0)
+            .ok_or("invalid schematic palette ID")?;
+        pal_lookup.insert(id as u32, registry.register_mc_state(state_str));
     }
 
     let mut world = VoxelWorld::new();
@@ -397,8 +427,10 @@ pub fn load_schem_file(
     for y in 0..height {
         for z in 0..length {
             for x in 0..width {
-                let pal_idx = read_varint(data_bytes, &mut byte_pos)? as usize;
-                let bid = pal_lookup.get(pal_idx).copied().unwrap_or(BlockId::AIR);
+                let pal_idx = read_varint(data_bytes, &mut byte_pos)?;
+                let bid = *pal_lookup
+                    .get(&pal_idx)
+                    .ok_or("unknown schematic palette ID")?;
                 if !bid.is_air() {
                     let wx = offset[0] + x;
                     let wy = offset[1] + y;
@@ -430,7 +462,7 @@ pub fn load_litematic_file(
     path: &Path,
     registry: &mut MaterialRegistry,
 ) -> Result<(VoxelWorld, [i64; 3], [i64; 3]), String> {
-    let raw = fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let raw = read_import_file(path)?;
     let (_, root) = parse_auto_nbt(&raw)?;
 
     let regions = root
@@ -443,6 +475,7 @@ pub fn load_litematic_file(
     let mut bounds_max = [i64::MIN; 3];
     let mut any_solid = false;
 
+    let mut remaining = MAX_SCHEMATIC_VOXELS;
     for region in regions.values() {
         let Some(pos) = region.get("Position") else {
             continue;
@@ -458,12 +491,14 @@ pub fn load_litematic_file(
         let raw_sy = size.get("y").and_then(|v| v.as_i64()).unwrap_or(0);
         let raw_sz = size.get("z").and_then(|v| v.as_i64()).unwrap_or(0);
 
-        let sx = raw_sx.abs();
-        let sy = raw_sy.abs();
-        let sz = raw_sz.abs();
-        if sx == 0 || sy == 0 || sz == 0 {
+        if raw_sx == 0 || raw_sy == 0 || raw_sz == 0 {
             continue;
         }
+        let volume = schematic_volume([px, py, pz], [raw_sx, raw_sy, raw_sz])?;
+        remaining = remaining
+            .checked_sub(volume)
+            .ok_or("combined region volume exceeds limit")?;
+        let [sx, sy, sz] = [raw_sx, raw_sy, raw_sz].map(i64::abs);
 
         let min_x = if raw_sx < 0 { px + raw_sx + 1 } else { px };
         let min_y = if raw_sy < 0 { py + raw_sy + 1 } else { py };
@@ -496,10 +531,14 @@ pub fn load_litematic_file(
             continue;
         }
 
-        let Some(words) = region.get("BlockStates").and_then(|v| v.as_long_array()) else {
-            continue;
-        };
+        let words = region
+            .get("BlockStates")
+            .and_then(|v| v.as_long_array())
+            .ok_or("missing BlockStates")?;
         let bits = 2usize.max(((pal_ids.len() - 1).ilog2() + 1) as usize);
+        if (volume * bits as u64).div_ceil(64) > words.len() as u64 {
+            return Err("truncated BlockStates".into());
+        }
         let mask = (1u64 << bits) - 1;
 
         for y in 0..sy {
@@ -512,16 +551,15 @@ pub fn load_litematic_file(
                     let idx = (yz_off + x) as usize;
                     let bit_pos = idx * bits;
                     let word_idx = bit_pos / 64;
-                    if word_idx >= words.len() {
-                        break;
-                    }
                     let bit_in_word = bit_pos % 64;
                     let mut raw_val = (words[word_idx] as u64) >> bit_in_word;
                     if bit_in_word + bits > 64 && word_idx + 1 < words.len() {
                         raw_val |= (words[word_idx + 1] as u64) << (64 - bit_in_word);
                     }
                     let pal_idx = (raw_val & mask) as usize;
-                    let bid = pal_ids.get(pal_idx).copied().unwrap_or(BlockId::AIR);
+                    let bid = *pal_ids
+                        .get(pal_idx)
+                        .ok_or("unknown Litematica palette ID")?;
                     if !bid.is_air() {
                         let wx = min_x + x;
                         world.set_block(wx, wy, wz, bid);
@@ -559,18 +597,9 @@ fn extract_schem_offset(schem: &NbtValue) -> [i64; 3] {
         return [arr[0] as i64, arr[1] as i64, arr[2] as i64];
     }
     if let Some(meta) = schem.get("Metadata") {
-        let ox = meta
-            .get("WEOffsetX")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let oy = meta
-            .get("WEOffsetY")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let oz = meta
-            .get("WEOffsetZ")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
+        let ox = meta.get("WEOffsetX").and_then(|v| v.as_i64()).unwrap_or(0);
+        let oy = meta.get("WEOffsetY").and_then(|v| v.as_i64()).unwrap_or(0);
+        let oz = meta.get("WEOffsetZ").and_then(|v| v.as_i64()).unwrap_or(0);
         return [ox, oy, oz];
     }
     [0, 0, 0]
@@ -703,6 +732,14 @@ mod tests {
             formatted,
             "minecraft:oak_stairs[facing=north,half=top,waterlogged=false]"
         );
+    }
+
+    #[test]
+    fn schematic_bounds_check_both_corners_before_expansion() {
+        assert_eq!(schematic_volume([0; 3], [-2, 3, 4]).unwrap(), 24);
+        assert!(schematic_volume([0; 3], [i64::MIN, 1, 1]).is_err());
+        assert!(schematic_volume([0; 3], [10000; 3]).is_err());
+        assert!(schematic_volume([-(1_i64 << 36), 0, 0], [-2, 1, 1]).is_err());
     }
 
     #[test]
@@ -846,15 +883,30 @@ mod tests {
         mca[off + 4] = 2; // zlib
         mca[off + 5..off + 5 + compressed.len()].copy_from_slice(&compressed);
 
-        let path = temp_path("r.0.0.mca");
+        let tmp = tempfile::tempdir().unwrap();
+        let region = tmp.path().join("region");
+        fs::create_dir(&region).unwrap();
+        let path = region.join("r.0.0.mca");
+        let out = tmp.path().join("world.aeth");
+        fs::write(&path, []).unwrap();
+        assert!(crate::convert_mca_dir_to_aeth(tmp.path(), &out).is_err());
+        assert!(!out.exists());
         fs::write(&path, mca).unwrap();
+        crate::convert_mca_dir_to_aeth(tmp.path(), &out).unwrap();
+        let pack = out.join("lod_0.aethpack");
+        let original = fs::read(&pack).unwrap();
+        assert!(!original.is_empty());
+        assert!(crate::convert_mca_dir_to_aeth(tmp.path(), &out).is_err());
+        assert_eq!(fs::read(pack).unwrap(), original);
 
         let mut reg = MaterialRegistry::new();
         let (bricks, non_air) = import_mca_region_file(&path, &mut reg).unwrap();
         let _ = fs::remove_file(&path);
 
         assert_eq!(non_air, 2);
-        let b = bricks.get(&BrickCoord::new(0, 0, 0)).expect("brick (0,0,0)");
+        let b = bricks
+            .get(&BrickCoord::new(0, 0, 0))
+            .expect("brick (0,0,0)");
         assert_eq!(b.get(0, 0, 0), BlockId::STONE);
         assert_eq!(b.get(1, 0, 1), BlockId::STONE);
         assert_eq!(b.get(2, 0, 0), BlockId::AIR);

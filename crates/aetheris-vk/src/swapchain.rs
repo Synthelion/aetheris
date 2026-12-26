@@ -46,7 +46,8 @@ impl VkSwapchain {
         }
 
         let caps = unsafe {
-            surface_loader.get_physical_device_surface_capabilities(ctx.physical_device, ctx.surface)
+            surface_loader
+                .get_physical_device_surface_capabilities(ctx.physical_device, ctx.surface)
         }
         .map_err(|e| format!("surface caps failed: {e}"))?;
 
@@ -68,7 +69,8 @@ impl VkSwapchain {
             .unwrap_or(formats[0]);
 
         let present_modes = unsafe {
-            surface_loader.get_physical_device_surface_present_modes(ctx.physical_device, ctx.surface)
+            surface_loader
+                .get_physical_device_surface_present_modes(ctx.physical_device, ctx.surface)
         }
         .unwrap_or_default();
         // Prefer FIFO (VSync) so menu and idle loops stay paced without spinning GPU queues.

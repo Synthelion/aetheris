@@ -27,7 +27,9 @@ impl VoxelWorld {
 
     #[inline]
     pub fn get_block(&self, x: i64, y: i64, z: i64) -> BlockId {
-        let (coord, [lx, ly, lz]) = split_block_coord(x, y, z);
+        let Some((coord, [lx, ly, lz])) = split_block_coord(x, y, z) else {
+            return BlockId::AIR;
+        };
         match self.bricks.get(&coord) {
             Some(brick) => brick.get(lx, ly, lz),
             None => BlockId::AIR,
@@ -35,7 +37,9 @@ impl VoxelWorld {
     }
 
     pub fn set_block(&mut self, x: i64, y: i64, z: i64, block: BlockId) {
-        let (coord, [lx, ly, lz]) = split_block_coord(x, y, z);
+        let Some((coord, [lx, ly, lz])) = split_block_coord(x, y, z) else {
+            return;
+        };
         if block.is_air() && !self.bricks.contains_key(&coord) {
             return;
         }
@@ -52,12 +56,14 @@ impl VoxelWorld {
         if min[0] > max[0] || min[1] > max[1] || min[2] > max[2] {
             return;
         }
-        let bx0 = min[0].div_euclid(BRICK_SIZE_I64) as i32;
-        let by0 = min[1].div_euclid(BRICK_SIZE_I64) as i32;
-        let bz0 = min[2].div_euclid(BRICK_SIZE_I64) as i32;
-        let bx1 = max[0].div_euclid(BRICK_SIZE_I64) as i32;
-        let by1 = max[1].div_euclid(BRICK_SIZE_I64) as i32;
-        let bz1 = max[2].div_euclid(BRICK_SIZE_I64) as i32;
+        let Some((start, _)) = split_block_coord(min[0], min[1], min[2]) else {
+            return;
+        };
+        let Some((end, _)) = split_block_coord(max[0], max[1], max[2]) else {
+            return;
+        };
+        let [bx0, by0, bz0] = start.0.to_array();
+        let [bx1, by1, bz1] = end.0.to_array();
 
         for by in by0..=by1 {
             let wy0 = by as i64 * BRICK_SIZE_I64;

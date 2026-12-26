@@ -193,14 +193,9 @@ impl MeshStreamWorker {
                     for &lc in &batch {
                         unique_set.insert(lc);
                         for (dx, dy, dz) in OFFSETS {
-                            unique_set.insert(LodCoord::new(
-                                lc.level,
-                                aetheris_core::BrickCoord::new(
-                                    lc.coord.0.x + dx,
-                                    lc.coord.0.y + dy,
-                                    lc.coord.0.z + dz,
-                                ),
-                            ));
+                            if let Some(coord) = lc.coord.checked_offset(dx, dy, dz) {
+                                unique_set.insert(LodCoord::new(lc.level, coord));
+                            }
                         }
                     }
                     let unique_coords: Vec<LodCoord> = unique_set.into_iter().collect();
@@ -237,11 +232,7 @@ impl MeshStreamWorker {
                                         let (dx, dy, dz) = OFFSETS[i];
                                         let nbr = LodCoord::new(
                                             lc.level,
-                                            aetheris_core::BrickCoord::new(
-                                                lc.coord.0.x + dx,
-                                                lc.coord.0.y + dy,
-                                                lc.coord.0.z + dz,
-                                            ),
+                                            lc.coord.checked_offset(dx, dy, dz)?,
                                         );
                                         brick_map.get(&nbr).and_then(|opt| opt.as_deref())
                                     });
@@ -528,6 +519,7 @@ struct FrameSync {
     image_available: vk::Semaphore,
     render_finished: vk::Semaphore,
     query_pool: vk::QueryPool,
+    timestamps_written: bool,
     atmo_ubo: GpuBuffer,
     frame_ubo: GpuBuffer,
     csm_ubo: GpuBuffer,
@@ -799,7 +791,11 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_2D,
             vk::ImageViewType::TYPE_2D,
             vk::Format::R16G16B16A16_SFLOAT,
-            vk::Extent3D { width: 256, height: 64, depth: 1 },
+            vk::Extent3D {
+                width: 256,
+                height: 64,
+                depth: 1,
+            },
             1,
             1,
             vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
@@ -810,7 +806,11 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_2D,
             vk::ImageViewType::TYPE_2D,
             vk::Format::R16G16B16A16_SFLOAT,
-            vk::Extent3D { width: 32, height: 32, depth: 1 },
+            vk::Extent3D {
+                width: 32,
+                height: 32,
+                depth: 1,
+            },
             1,
             1,
             vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
@@ -821,7 +821,11 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_2D,
             vk::ImageViewType::TYPE_2D,
             vk::Format::R16G16B16A16_SFLOAT,
-            vk::Extent3D { width: 192, height: 108, depth: 1 },
+            vk::Extent3D {
+                width: 192,
+                height: 108,
+                depth: 1,
+            },
             1,
             1,
             vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
@@ -832,7 +836,11 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_3D,
             vk::ImageViewType::TYPE_3D,
             vk::Format::R16G16B16A16_SFLOAT,
-            vk::Extent3D { width: 32, height: 32, depth: 32 },
+            vk::Extent3D {
+                width: 32,
+                height: 32,
+                depth: 32,
+            },
             1,
             1,
             vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
@@ -843,10 +851,16 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_3D,
             vk::ImageViewType::TYPE_3D,
             vk::Format::R16G16B16A16_SFLOAT,
-            vk::Extent3D { width: FROXEL_W, height: FROXEL_H, depth: FROXEL_D },
+            vk::Extent3D {
+                width: FROXEL_W,
+                height: FROXEL_H,
+                depth: FROXEL_D,
+            },
             1,
             1,
-            vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+            vk::ImageUsageFlags::STORAGE
+                | vk::ImageUsageFlags::SAMPLED
+                | vk::ImageUsageFlags::TRANSFER_DST,
             vk::ImageAspectFlags::COLOR,
         )?;
 
@@ -858,7 +872,11 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_2D,
             vk::ImageViewType::TYPE_2D,
             vk::Format::R32_SFLOAT,
-            vk::Extent3D { width: HIZ_WIDTH, height: HIZ_HEIGHT, depth: 1 },
+            vk::Extent3D {
+                width: HIZ_WIDTH,
+                height: HIZ_HEIGHT,
+                depth: 1,
+            },
             HIZ_MIPS,
             1,
             vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
@@ -883,10 +901,16 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_3D,
             vk::ImageViewType::TYPE_3D,
             vk::Format::R16G16B16A16_SFLOAT,
-            vk::Extent3D { width: GI_DIM, height: GI_DIM, depth: GI_DIM },
+            vk::Extent3D {
+                width: GI_DIM,
+                height: GI_DIM,
+                depth: GI_DIM,
+            },
             1,
             1,
-            vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+            vk::ImageUsageFlags::STORAGE
+                | vk::ImageUsageFlags::SAMPLED
+                | vk::ImageUsageFlags::TRANSFER_DST,
             vk::ImageAspectFlags::COLOR,
         )?;
         let gi_radiance_b = ctx.create_image(
@@ -894,10 +918,16 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_3D,
             vk::ImageViewType::TYPE_3D,
             vk::Format::R16G16B16A16_SFLOAT,
-            vk::Extent3D { width: GI_DIM, height: GI_DIM, depth: GI_DIM },
+            vk::Extent3D {
+                width: GI_DIM,
+                height: GI_DIM,
+                depth: GI_DIM,
+            },
             1,
             1,
-            vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+            vk::ImageUsageFlags::STORAGE
+                | vk::ImageUsageFlags::SAMPLED
+                | vk::ImageUsageFlags::TRANSFER_DST,
             vk::ImageAspectFlags::COLOR,
         )?;
         let gi_albedo_occ = ctx.create_image(
@@ -905,7 +935,11 @@ impl AetherisRenderer {
             vk::ImageType::TYPE_3D,
             vk::ImageViewType::TYPE_3D,
             vk::Format::R8G8B8A8_UNORM,
-            vk::Extent3D { width: GI_DIM, height: GI_DIM, depth: GI_DIM },
+            vk::Extent3D {
+                width: GI_DIM,
+                height: GI_DIM,
+                depth: GI_DIM,
+            },
             1,
             1,
             vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
@@ -917,8 +951,14 @@ impl AetherisRenderer {
         let mut pbr_arrays = PbrTextureArrays::generate(registry);
         if let Some(pack_dir) = resource_pack_dir {
             match load_resource_pack_overrides(pack_dir, &mut pbr_arrays) {
-                Ok(n) => println!("Loaded {n} LabPBR texture overrides from '{}'", pack_dir.display()),
-                Err(e) => eprintln!("Warning: resource pack load failed ({}): {e}", pack_dir.display()),
+                Ok(n) => println!(
+                    "Loaded {n} LabPBR texture overrides from '{}'",
+                    pack_dir.display()
+                ),
+                Err(e) => eprintln!(
+                    "Warning: resource pack load failed ({}): {e}",
+                    pack_dir.display()
+                ),
             }
         }
         let (albedo_array, normal_array, spec_array) =
@@ -951,10 +991,22 @@ impl AetherisRenderer {
                 &vk::DescriptorPoolCreateInfo::default()
                     .max_sets(160)
                     .pool_sizes(&[
-                        vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_IMAGE, descriptor_count: 160 },
-                        vk::DescriptorPoolSize { ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER, descriptor_count: 512 },
-                        vk::DescriptorPoolSize { ty: vk::DescriptorType::UNIFORM_BUFFER, descriptor_count: 128 },
-                        vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_BUFFER, descriptor_count: 128 },
+                        vk::DescriptorPoolSize {
+                            ty: vk::DescriptorType::STORAGE_IMAGE,
+                            descriptor_count: 160,
+                        },
+                        vk::DescriptorPoolSize {
+                            ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                            descriptor_count: 512,
+                        },
+                        vk::DescriptorPoolSize {
+                            ty: vk::DescriptorType::UNIFORM_BUFFER,
+                            descriptor_count: 128,
+                        },
+                        vk::DescriptorPoolSize {
+                            ty: vk::DescriptorType::STORAGE_BUFFER,
+                            descriptor_count: 128,
+                        },
                     ]),
                 None,
             )
@@ -962,145 +1014,551 @@ impl AetherisRenderer {
         .map_err(|e| format!("desc_pool failed: {e}"))?;
 
         // Descriptor set layouts
-        let dsl_sky_view = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(3, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_sky_aerial = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(3, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_cull = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(3, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(4, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_hiz = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_csm = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::VERTEX),
-            dsl_binding(1, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::VERTEX),
-        ])?;
-        let dsl_gbuffer = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(1, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(3, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(4, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(5, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::VERTEX),
-        ])?;
-        let dsl_gtao = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(3, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_gi_prop = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_clouds = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(3, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(4, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(5, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_froxel = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(3, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(4, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(5, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_deferred = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(3, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(4, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(5, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(6, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(7, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(8, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(9, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(10, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(11, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(12, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(13, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(14, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_water = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(1, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(2, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::VERTEX),
-            dsl_binding(3, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(4, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(5, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(6, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(7, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(8, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(9, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(10, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-        ])?;
-        let dsl_taa = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(3, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(4, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(5, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_bloom_down = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_bloom_up = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_auto_exp = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(1, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-            dsl_binding(2, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::COMPUTE),
-        ])?;
-        let dsl_tonemap = create_dsl(ctx, &[
-            dsl_binding(0, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(1, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(2, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::FRAGMENT),
-            dsl_binding(3, vk::DescriptorType::UNIFORM_BUFFER, vk::ShaderStageFlags::FRAGMENT),
-        ])?;
+        let dsl_sky_view = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_sky_aerial = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_cull = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    4,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_hiz = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_csm = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::VERTEX,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::VERTEX,
+                ),
+            ],
+        )?;
+        let dsl_gbuffer = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    4,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    5,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::VERTEX,
+                ),
+            ],
+        )?;
+        let dsl_gtao = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_gi_prop = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_clouds = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    4,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    5,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_froxel = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    4,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    5,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_deferred = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    4,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    5,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    6,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    7,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    8,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    9,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    10,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    11,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    12,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    13,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    14,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_water = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::VERTEX,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    4,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    5,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    6,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    7,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    8,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    9,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    10,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+            ],
+        )?;
+        let dsl_taa = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    4,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    5,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_bloom_down = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_bloom_up = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::STORAGE_IMAGE,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_auto_exp = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::COMPUTE,
+                ),
+            ],
+        )?;
+        let dsl_tonemap = create_dsl(
+            ctx,
+            &[
+                dsl_binding(
+                    0,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    1,
+                    vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    2,
+                    vk::DescriptorType::STORAGE_BUFFER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+                dsl_binding(
+                    3,
+                    vk::DescriptorType::UNIFORM_BUFFER,
+                    vk::ShaderStageFlags::FRAGMENT,
+                ),
+            ],
+        )?;
 
         // Pipelines
-        let (pl_sky_view, pipe_sky_view) = create_compute_pipeline(ctx, dsl_sky_view, SKY_VIEW_COMP, 0)?;
-        let (pl_sky_aerial, pipe_sky_aerial) = create_compute_pipeline(ctx, dsl_sky_aerial, SKY_AERIAL_COMP, 0)?;
+        let (pl_sky_view, pipe_sky_view) =
+            create_compute_pipeline(ctx, dsl_sky_view, SKY_VIEW_COMP, 0)?;
+        let (pl_sky_aerial, pipe_sky_aerial) =
+            create_compute_pipeline(ctx, dsl_sky_aerial, SKY_AERIAL_COMP, 0)?;
         let (pl_cull, pipe_cull) = create_compute_pipeline(ctx, dsl_cull, CULL_INDIRECT_COMP, 0)?;
         let (pl_hiz, pipe_hiz) = create_compute_pipeline(ctx, dsl_hiz, HIZ_DOWNSAMPLE_COMP, 32)?;
         let (pl_csm, pipe_csm) = create_shadow_csm_pipeline(ctx, dsl_csm, SHADOW_CSM_VERT)?;
-        let (pl_gbuffer, pipe_gbuffer) = create_gbuffer_pipeline(ctx, dsl_gbuffer, GBUFFER_VERT, GBUFFER_FRAG)?;
+        let (pl_gbuffer, pipe_gbuffer) =
+            create_gbuffer_pipeline(ctx, dsl_gbuffer, GBUFFER_VERT, GBUFFER_FRAG)?;
         let (pl_gtao, pipe_gtao) = create_compute_pipeline(ctx, dsl_gtao, GTAO_COMP, 0)?;
-        let (pl_gi_prop, pipe_gi_prop) = create_compute_pipeline(ctx, dsl_gi_prop, VOXEL_GI_PROPAGATE_COMP, 0)?;
-        let (pl_clouds, pipe_clouds) = create_compute_pipeline(ctx, dsl_clouds, VOLUMETRIC_CLOUDS_COMP, 0)?;
-        let (pl_froxel, pipe_froxel) = create_compute_pipeline(ctx, dsl_froxel, FROXEL_FOG_COMP, 0)?;
-        let (pl_deferred, pipe_deferred) = create_compute_pipeline(ctx, dsl_deferred, DEFERRED_LIT_COMP, 0)?;
+        let (pl_gi_prop, pipe_gi_prop) =
+            create_compute_pipeline(ctx, dsl_gi_prop, VOXEL_GI_PROPAGATE_COMP, 0)?;
+        let (pl_clouds, pipe_clouds) =
+            create_compute_pipeline(ctx, dsl_clouds, VOLUMETRIC_CLOUDS_COMP, 0)?;
+        let (pl_froxel, pipe_froxel) =
+            create_compute_pipeline(ctx, dsl_froxel, FROXEL_FOG_COMP, 0)?;
+        let (pl_deferred, pipe_deferred) =
+            create_compute_pipeline(ctx, dsl_deferred, DEFERRED_LIT_COMP, 0)?;
         let (pl_water, pipe_water) = create_water_pipeline(ctx, dsl_water, WATER_VERT, WATER_FRAG)?;
         let (pl_taa, pipe_taa) = create_compute_pipeline(ctx, dsl_taa, TAA_COMP, 0)?;
-        let (pl_bloom_down, pipe_bloom_down) = create_compute_pipeline(ctx, dsl_bloom_down, BLOOM_DOWNSAMPLE_COMP, 16)?;
-        let (pl_bloom_up, pipe_bloom_up) = create_compute_pipeline(ctx, dsl_bloom_up, BLOOM_UPSAMPLE_COMP, 16)?;
-        let (pl_auto_exp, pipe_auto_exp) = create_compute_pipeline(ctx, dsl_auto_exp, AUTO_EXPOSURE_COMP, 0)?;
-        let (pl_tonemap, pipe_tonemap) = create_tonemap_pipeline(ctx, dsl_tonemap, TONEMAP_VERT, TONEMAP_FRAG, ldr_format)?;
+        let (pl_bloom_down, pipe_bloom_down) =
+            create_compute_pipeline(ctx, dsl_bloom_down, BLOOM_DOWNSAMPLE_COMP, 16)?;
+        let (pl_bloom_up, pipe_bloom_up) =
+            create_compute_pipeline(ctx, dsl_bloom_up, BLOOM_UPSAMPLE_COMP, 16)?;
+        let (pl_auto_exp, pipe_auto_exp) =
+            create_compute_pipeline(ctx, dsl_auto_exp, AUTO_EXPOSURE_COMP, 0)?;
+        let (pl_tonemap, pipe_tonemap) =
+            create_tonemap_pipeline(ctx, dsl_tonemap, TONEMAP_VERT, TONEMAP_FRAG, ldr_format)?;
 
         let arena = MeshArena::new(ctx)?;
 
@@ -1143,15 +1601,64 @@ impl AetherisRenderer {
             }
             .map_err(|e| format!("create_query_pool failed: {e}"))?;
 
-            let atmo_ubo = ctx.create_buffer("atmo_ubo", std::mem::size_of::<AtmosphereUbo>() as vk::DeviceSize, vk::BufferUsageFlags::UNIFORM_BUFFER, MemoryLocation::CpuToGpu)?;
-            let frame_ubo = ctx.create_buffer("frame_ubo", std::mem::size_of::<RenderFrameUbo>() as vk::DeviceSize, vk::BufferUsageFlags::UNIFORM_BUFFER, MemoryLocation::CpuToGpu)?;
-            let csm_ubo = ctx.create_buffer("csm_ubo", std::mem::size_of::<CsmUbo>() as vk::DeviceSize, vk::BufferUsageFlags::UNIFORM_BUFFER, MemoryLocation::CpuToGpu)?;
-            let post_ubo = ctx.create_buffer("post_ubo", std::mem::size_of::<PostUbo>() as vk::DeviceSize, vk::BufferUsageFlags::UNIFORM_BUFFER, MemoryLocation::CpuToGpu)?;
-            let cull_ubo = ctx.create_buffer("cull_ubo", std::mem::size_of::<CullUbo>() as vk::DeviceSize, vk::BufferUsageFlags::UNIFORM_BUFFER, MemoryLocation::CpuToGpu)?;
-            let instance_ssbo = ctx.create_buffer("instance_ssbo", (MAX_GPU_INSTANCES * std::mem::size_of::<MeshInstanceGpu>()) as vk::DeviceSize, vk::BufferUsageFlags::STORAGE_BUFFER, MemoryLocation::CpuToGpu)?;
-            let indirect_cmd_buf = ctx.create_buffer("indirect_cmd_buf", (MAX_GPU_INSTANCES * std::mem::size_of::<vk::DrawIndexedIndirectCommand>()) as vk::DeviceSize, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::INDIRECT_BUFFER, MemoryLocation::GpuOnly)?;
-            let indirect_count_buf = ctx.create_buffer("indirect_count_buf", 16, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::INDIRECT_BUFFER | vk::BufferUsageFlags::TRANSFER_DST | vk::BufferUsageFlags::TRANSFER_SRC, MemoryLocation::GpuOnly)?;
-            let count_readback_buf = ctx.create_buffer("count_readback_buf", 16, vk::BufferUsageFlags::TRANSFER_DST, MemoryLocation::GpuToCpu)?;
+            let atmo_ubo = ctx.create_buffer(
+                "atmo_ubo",
+                std::mem::size_of::<AtmosphereUbo>() as vk::DeviceSize,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                MemoryLocation::CpuToGpu,
+            )?;
+            let frame_ubo = ctx.create_buffer(
+                "frame_ubo",
+                std::mem::size_of::<RenderFrameUbo>() as vk::DeviceSize,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                MemoryLocation::CpuToGpu,
+            )?;
+            let csm_ubo = ctx.create_buffer(
+                "csm_ubo",
+                std::mem::size_of::<CsmUbo>() as vk::DeviceSize,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                MemoryLocation::CpuToGpu,
+            )?;
+            let post_ubo = ctx.create_buffer(
+                "post_ubo",
+                std::mem::size_of::<PostUbo>() as vk::DeviceSize,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                MemoryLocation::CpuToGpu,
+            )?;
+            let cull_ubo = ctx.create_buffer(
+                "cull_ubo",
+                std::mem::size_of::<CullUbo>() as vk::DeviceSize,
+                vk::BufferUsageFlags::UNIFORM_BUFFER,
+                MemoryLocation::CpuToGpu,
+            )?;
+            let instance_ssbo = ctx.create_buffer(
+                "instance_ssbo",
+                (MAX_GPU_INSTANCES * std::mem::size_of::<MeshInstanceGpu>()) as vk::DeviceSize,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                MemoryLocation::CpuToGpu,
+            )?;
+            let indirect_cmd_buf = ctx.create_buffer(
+                "indirect_cmd_buf",
+                (MAX_GPU_INSTANCES * std::mem::size_of::<vk::DrawIndexedIndirectCommand>())
+                    as vk::DeviceSize,
+                vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::INDIRECT_BUFFER,
+                MemoryLocation::GpuOnly,
+            )?;
+            let indirect_count_buf = ctx.create_buffer(
+                "indirect_count_buf",
+                16,
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::INDIRECT_BUFFER
+                    | vk::BufferUsageFlags::TRANSFER_DST
+                    | vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::GpuOnly,
+            )?;
+            let count_readback_buf = ctx.create_buffer(
+                "count_readback_buf",
+                16,
+                vk::BufferUsageFlags::TRANSFER_DST,
+                MemoryLocation::GpuToCpu,
+            )?;
 
             let mut layouts = vec![
                 dsl_sky_view,
@@ -1226,6 +1733,7 @@ impl AetherisRenderer {
                 image_available,
                 render_finished,
                 query_pool,
+                timestamps_written: false,
                 atmo_ubo,
                 frame_ubo,
                 csm_ubo,
@@ -1774,7 +2282,14 @@ impl AetherisRenderer {
                 self.has_water_meshes = true;
             }
             self.total_triangles += tris;
-            self.resident_slots.insert(lc, ResidentSlot { coord: lc, handle, triangles: tris });
+            self.resident_slots.insert(
+                lc,
+                ResidentSlot {
+                    coord: lc,
+                    handle,
+                    triangles: tris,
+                },
+            );
             self.resident_list.push(lc);
         }
         self.csm_dirty = [true; 4];
@@ -1788,7 +2303,8 @@ impl AetherisRenderer {
         self.manual_invalidation_epoch = self.manual_invalidation_epoch.wrapping_add(1);
         for &lc in nodes {
             if let Some(slot) = self.ready_slots.remove(&lc) {
-                self.deferred_mesh_frees.push((self.submit_seq, slot.handle));
+                self.deferred_mesh_frees
+                    .push((self.submit_seq, slot.handle));
             }
             self.ready_empty.remove(&lc);
             if self.resident_slots.contains_key(&lc) || self.active_empty.contains(&lc) {
@@ -1805,9 +2321,7 @@ impl AetherisRenderer {
 
     #[inline]
     fn is_ready_or_active(&self, lc: LodCoord) -> bool {
-        self.is_active(lc)
-            || self.ready_slots.contains_key(&lc)
-            || self.ready_empty.contains(&lc)
+        self.is_active(lc) || self.ready_slots.contains_key(&lc) || self.ready_empty.contains(&lc)
     }
 
     fn retire_active_node(&mut self, lc: LodCoord) {
@@ -1815,7 +2329,8 @@ impl AetherisRenderer {
         self.active_empty.remove(&lc);
         if let Some(slot) = self.resident_slots.remove(&lc) {
             self.total_triangles = self.total_triangles.saturating_sub(slot.triangles);
-            self.deferred_mesh_frees.push((self.submit_seq, slot.handle));
+            self.deferred_mesh_frees
+                .push((self.submit_seq, slot.handle));
         }
     }
 
@@ -1840,7 +2355,8 @@ impl AetherisRenderer {
 
     fn rebuild_resident_list_and_flags(&mut self) {
         self.resident_list.clear();
-        self.resident_list.extend(self.resident_slots.keys().copied());
+        self.resident_list
+            .extend(self.resident_slots.keys().copied());
         self.has_water_meshes = self
             .resident_slots
             .values()
@@ -2113,7 +2629,10 @@ impl AetherisRenderer {
                     }
                 }
                 swapped_any = true;
-            } else if desired_descendants.iter().any(|&d| self.is_ready_or_active(d)) {
+            } else if desired_descendants
+                .iter()
+                .any(|&d| self.is_ready_or_active(d))
+            {
                 for &d in desired_descendants {
                     if !self.is_ready_or_active(d)
                         && !is_upper_culled(d)
@@ -2150,7 +2669,8 @@ impl AetherisRenderer {
         }
         for r in stale_ready {
             if let Some(slot) = self.ready_slots.remove(&r) {
-                self.deferred_mesh_frees.push((self.submit_seq, slot.handle));
+                self.deferred_mesh_frees
+                    .push((self.submit_seq, slot.handle));
             }
         }
         self.ready_empty.retain(|r| step_set.contains(r));
@@ -2232,14 +2752,10 @@ impl AetherisRenderer {
                 );
 
             let priority = if lc.level >= 3 && (in_frustum || lc.level >= 4) {
-                1_000_000.0
-                    + if in_frustum { 50_000.0 } else { 0.0 }
-                    + lc.level as f32 * 5_000.0
+                1_000_000.0 + if in_frustum { 50_000.0 } else { 0.0 } + lc.level as f32 * 5_000.0
                     - dist_km * 100.0
             } else if sibling_completers.contains(&lc) {
-                500_000.0
-                    + if in_frustum { 100_000.0 } else { 0.0 }
-                    + 10_000.0 / (dist_pred + 16.0)
+                500_000.0 + if in_frustum { 100_000.0 } else { 0.0 } + 10_000.0 / (dist_pred + 16.0)
             } else if in_frustum {
                 100_000.0 + 10_000.0 / (dist_pred + 16.0) + lc.level as f32 * 50.0
             } else if lc.level <= 2 {
@@ -2418,11 +2934,7 @@ impl AetherisRenderer {
                             let nbr_refs: [Option<&aetheris_world::Brick>; 6] =
                                 std::array::from_fn(|i| nbrs[i].as_deref());
                             let m = mesh_brick_with_neighbors(
-                                &brick,
-                                nbr_refs,
-                                lc.coord,
-                                lc.level,
-                                registry,
+                                &brick, nbr_refs, lc.coord, lc.level, registry,
                             );
                             if m.indices.is_empty() && m.water_indices.is_empty() {
                                 (lc, None)
@@ -2699,7 +3211,13 @@ impl AetherisRenderer {
         }
     }
 
-    pub fn resize(&mut self, ctx: &VkContext, width: u32, height: u32, ldr_format: vk::Format) -> Result<(), String> {
+    pub fn resize(
+        &mut self,
+        ctx: &VkContext,
+        width: u32,
+        height: u32,
+        ldr_format: vk::Format,
+    ) -> Result<(), String> {
         if width == 0 || height == 0 || (width == self.width && height == self.height) {
             return Ok(());
         }
@@ -2776,9 +3294,30 @@ impl AetherisRenderer {
         let (instance_count, cur_unjittered_vp, cur_jitter, sun_dir_norm) =
             self.update_uniforms_and_instances(fi, camera, sun_dir);
 
-        let target_img = self.targets.as_ref().unwrap().headless_ldr.as_ref().unwrap().image;
-        let target_view = self.targets.as_ref().unwrap().headless_ldr.as_ref().unwrap().view;
-        let rb_buf = self.targets.as_ref().unwrap().headless_readback.as_ref().unwrap().buffer;
+        let target_img = self
+            .targets
+            .as_ref()
+            .unwrap()
+            .headless_ldr
+            .as_ref()
+            .unwrap()
+            .image;
+        let target_view = self
+            .targets
+            .as_ref()
+            .unwrap()
+            .headless_ldr
+            .as_ref()
+            .unwrap()
+            .view;
+        let rb_buf = self
+            .targets
+            .as_ref()
+            .unwrap()
+            .headless_readback
+            .as_ref()
+            .unwrap()
+            .buffer;
 
         let cmd = self.frames[fi].cmd;
         self.record_frame_commands(
@@ -2812,8 +3351,19 @@ impl AetherisRenderer {
             }
             self.read_prev_visible_count(fi);
             let byte_len = (self.width * self.height * 4) as usize;
-            let ptr = self.targets.as_ref().unwrap().headless_readback.as_ref().unwrap()
-                .allocation.as_ref().unwrap().mapped_ptr().unwrap().as_ptr() as *const u8;
+            let ptr = self
+                .targets
+                .as_ref()
+                .unwrap()
+                .headless_readback
+                .as_ref()
+                .unwrap()
+                .allocation
+                .as_ref()
+                .unwrap()
+                .mapped_ptr()
+                .unwrap()
+                .as_ptr() as *const u8;
             let mut out = vec![0u8; byte_len];
             unsafe {
                 std::ptr::copy_nonoverlapping(ptr, out.as_mut_ptr(), byte_len);
@@ -2823,7 +3373,9 @@ impl AetherisRenderer {
             None
         };
 
-        let culled = self.last_total_meshes.saturating_sub(self.last_visible_meshes);
+        let culled = self
+            .last_total_meshes
+            .saturating_sub(self.last_visible_meshes);
         Ok((
             pixels,
             FrameGpuStats {
@@ -2935,14 +3487,17 @@ impl AetherisRenderer {
             .wait_semaphores(&sig_sems)
             .swapchains(&swapchains)
             .image_indices(&indices);
-        let present_suboptimal = match unsafe { swapchain.loader.queue_present(ctx.queue, &present) } {
-            Ok(suboptimal) => suboptimal,
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::SUBOPTIMAL_KHR) => true,
-            Err(e) => return Err(format!("queue_present failed: {e}")),
-        };
+        let present_suboptimal =
+            match unsafe { swapchain.loader.queue_present(ctx.queue, &present) } {
+                Ok(suboptimal) => suboptimal,
+                Err(vk::Result::ERROR_OUT_OF_DATE_KHR | vk::Result::SUBOPTIMAL_KHR) => true,
+                Err(e) => return Err(format!("queue_present failed: {e}")),
+            };
         let needs_resize = acquire_suboptimal || present_suboptimal;
 
-        let culled = self.last_total_meshes.saturating_sub(self.last_visible_meshes);
+        let culled = self
+            .last_total_meshes
+            .saturating_sub(self.last_visible_meshes);
         Ok((
             needs_resize,
             FrameGpuStats {
@@ -2959,7 +3514,7 @@ impl AetherisRenderer {
     }
 
     fn read_timestamp_ms(&self, ctx: &VkContext, fi: usize) -> f64 {
-        if !ctx.has_timestamps {
+        if !self.frames[fi].timestamps_written {
             return 0.0;
         }
         let mut results = [0u64; 2];
@@ -3142,7 +3697,12 @@ impl AetherisRenderer {
                 self.time_sec,
                 self.global_frame_idx as f32,
             ],
-            jitter_and_aerial: [jitter[0], jitter[1], self.prev_jitter[0], self.prev_jitter[1]],
+            jitter_and_aerial: [
+                jitter[0],
+                jitter[1],
+                self.prev_jitter[0],
+                self.prev_jitter[1],
+            ],
             quality_flags: [
                 self.quality.shadow_pcf_taps,
                 self.quality.enable_gtao as u32,
@@ -3155,12 +3715,7 @@ impl AetherisRenderer {
                 self.cloud_band_y[2],
                 self.quality.cloud_steps as f32,
             ],
-            fog_and_gi_origin: [
-                gi_origin_rel.x,
-                gi_origin_rel.y,
-                gi_origin_rel.z,
-                GI_SPAN_M,
-            ],
+            fog_and_gi_origin: [gi_origin_rel.x, gi_origin_rel.y, gi_origin_rel.z, GI_SPAN_M],
             floor_sky_zenith,
             floor_sky_horizon,
             floor_sky_params,
@@ -3262,8 +3817,14 @@ impl AetherisRenderer {
             copy_pod(&self.frames[fi].csm_ubo, &csm);
             copy_pod(&self.frames[fi].post_ubo, &post);
 
-            let ip = self.frames[fi].instance_ssbo.allocation.as_ref().unwrap().mapped_ptr().unwrap().as_ptr()
-                as *mut MeshInstanceGpu;
+            let ip = self.frames[fi]
+                .instance_ssbo
+                .allocation
+                .as_ref()
+                .unwrap()
+                .mapped_ptr()
+                .unwrap()
+                .as_ptr() as *mut MeshInstanceGpu;
             for lc in &self.resident_list {
                 if emitted_count as usize >= MAX_GPU_INSTANCES {
                     break;
@@ -3363,10 +3924,26 @@ impl AetherisRenderer {
 
         let t = self.targets.as_ref().unwrap();
         let depth_vk_img = t.depth_img.image;
-        let cur_clouds_img = if ping == 0 { t.clouds_ping.image } else { t.clouds_pong.image };
-        let prev_clouds_img = if ping == 0 { t.clouds_pong.image } else { t.clouds_ping.image };
-        let cur_taa_img = if ping == 0 { t.taa_ping.image } else { t.taa_pong.image };
-        let prev_taa_img = if ping == 0 { t.taa_pong.image } else { t.taa_ping.image };
+        let cur_clouds_img = if ping == 0 {
+            t.clouds_ping.image
+        } else {
+            t.clouds_pong.image
+        };
+        let prev_clouds_img = if ping == 0 {
+            t.clouds_pong.image
+        } else {
+            t.clouds_ping.image
+        };
+        let cur_taa_img = if ping == 0 {
+            t.taa_ping.image
+        } else {
+            t.taa_pong.image
+        };
+        let prev_taa_img = if ping == 0 {
+            t.taa_pong.image
+        } else {
+            t.taa_ping.image
+        };
 
         unsafe {
             dev.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty())
@@ -3378,6 +3955,7 @@ impl AetherisRenderer {
             )
             .map_err(|e| format!("begin_command_buffer failed: {e}"))?;
 
+            self.frames[fi].timestamps_written = ctx.has_timestamps;
             if ctx.has_timestamps {
                 dev.cmd_reset_query_pool(cmd, self.frames[fi].query_pool, 0, 2);
                 dev.cmd_write_timestamp(
@@ -3390,25 +3968,109 @@ impl AetherisRenderer {
         }
 
         // 1. Atmosphere Sky-View + Aerial Perspective LUTs
-        transition_image(dev, cmd, sky_view_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
-        transition_image(dev, cmd, aerial_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+        transition_image(
+            dev,
+            cmd,
+            sky_view_img,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            vk::AccessFlags2::empty(),
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
+        transition_image(
+            dev,
+            cmd,
+            aerial_img,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            vk::AccessFlags2::empty(),
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
         unsafe {
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_sky_view);
-            dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_sky_view, 0, &[self.frames[fi].sky_view_set], &[]);
+            dev.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pl_sky_view,
+                0,
+                &[self.frames[fi].sky_view_set],
+                &[],
+            );
             dev.cmd_dispatch(cmd, 192 / 8, 108_u32.div_ceil(8), 1);
 
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_sky_aerial);
-            dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_sky_aerial, 0, &[self.frames[fi].sky_aerial_set], &[]);
+            dev.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pl_sky_aerial,
+                0,
+                &[self.frames[fi].sky_aerial_set],
+                &[],
+            );
             dev.cmd_dispatch(cmd, 32 / 4, 32 / 4, 32 / 4);
         }
-        transition_image(dev, cmd, sky_view_img, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-        transition_image(dev, cmd, aerial_img, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+        transition_image(
+            dev,
+            cmd,
+            sky_view_img,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
+        transition_image(
+            dev,
+            cmd,
+            aerial_img,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
 
         // 2. GPU Frustum + Hi-Z Indirect Culling (for primary G-Buffer pass)
         if !self.has_prev_hiz {
-            transition_image(dev, cmd, hiz_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-            transition_image(dev, cmd, prev_clouds_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-            transition_image(dev, cmd, prev_taa_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                hiz_img,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
+            transition_image(
+                dev,
+                cmd,
+                prev_clouds_img,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
+            transition_image(
+                dev,
+                cmd,
+                prev_taa_img,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         } else {
             // Ensure previous frame ping outputs are in SHADER_READ_ONLY_OPTIMAL
             let _ = prev_ping;
@@ -3424,14 +4086,22 @@ impl AetherisRenderer {
             .buffer(self.frames[fi].indirect_count_buf.buffer)
             .offset(0)
             .size(16);
-        let fill_dep = vk::DependencyInfo::default().buffer_memory_barriers(std::slice::from_ref(&fill_barrier));
+        let fill_dep = vk::DependencyInfo::default()
+            .buffer_memory_barriers(std::slice::from_ref(&fill_barrier));
         unsafe {
             dev.cmd_pipeline_barrier2(cmd, &fill_dep);
         }
         if instance_count > 0 {
             unsafe {
                 dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_cull);
-                dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_cull, 0, &[self.frames[fi].cull_set], &[]);
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::COMPUTE,
+                    self.pl_cull,
+                    0,
+                    &[self.frames[fi].cull_set],
+                    &[],
+                );
                 dev.cmd_dispatch(cmd, instance_count.div_ceil(64), 1, 1);
             }
         }
@@ -3447,8 +4117,12 @@ impl AetherisRenderer {
             vk::BufferMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COMPUTE_SHADER)
                 .src_access_mask(vk::AccessFlags2::SHADER_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::DRAW_INDIRECT | vk::PipelineStageFlags2::TRANSFER)
-                .dst_access_mask(vk::AccessFlags2::INDIRECT_COMMAND_READ | vk::AccessFlags2::TRANSFER_READ)
+                .dst_stage_mask(
+                    vk::PipelineStageFlags2::DRAW_INDIRECT | vk::PipelineStageFlags2::TRANSFER,
+                )
+                .dst_access_mask(
+                    vk::AccessFlags2::INDIRECT_COMMAND_READ | vk::AccessFlags2::TRANSFER_READ,
+                )
                 .buffer(self.frames[fi].indirect_count_buf.buffer)
                 .offset(0)
                 .size(16),
@@ -3456,8 +4130,17 @@ impl AetherisRenderer {
         let cull_dep = vk::DependencyInfo::default().buffer_memory_barriers(&cull_barriers);
         unsafe {
             dev.cmd_pipeline_barrier2(cmd, &cull_dep);
-            let copy = vk::BufferCopy { src_offset: 0, dst_offset: 0, size: 16 };
-            dev.cmd_copy_buffer(cmd, self.frames[fi].indirect_count_buf.buffer, self.frames[fi].count_readback_buf.buffer, &[copy]);
+            let copy = vk::BufferCopy {
+                src_offset: 0,
+                dst_offset: 0,
+                size: 16,
+            };
+            dev.cmd_copy_buffer(
+                cmd,
+                self.frames[fi].indirect_count_buf.buffer,
+                self.frames[fi].count_readback_buf.buffer,
+                &[copy],
+            );
         }
 
         // 3. 4-Cascade CSM Shadow Depth Pass (Forward-Z clear 1.0, cached distant cascades)
@@ -3483,12 +4166,27 @@ impl AetherisRenderer {
             vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
             csm_src_stage,
             csm_src_access,
-            vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
-            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ,
+            vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE
+                | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ,
         );
-        let csm_extent = vk::Extent2D { width: self.csm_res, height: self.csm_res };
-        let csm_area = vk::Rect2D { offset: vk::Offset2D::default(), extent: csm_extent };
-        let csm_vp = vk::Viewport { x: 0.0, y: 0.0, width: self.csm_res as f32, height: self.csm_res as f32, min_depth: 0.0, max_depth: 1.0 };
+        let csm_extent = vk::Extent2D {
+            width: self.csm_res,
+            height: self.csm_res,
+        };
+        let csm_area = vk::Rect2D {
+            offset: vk::Offset2D::default(),
+            extent: csm_extent,
+        };
+        let csm_vp = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: self.csm_res as f32,
+            height: self.csm_res as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
 
         for cascade in 0..4u32 {
             if !self.csm_render_mask[cascade as usize] {
@@ -3500,7 +4198,10 @@ impl AetherisRenderer {
                 .load_op(vk::AttachmentLoadOp::CLEAR)
                 .store_op(vk::AttachmentStoreOp::STORE)
                 .clear_value(vk::ClearValue {
-                    depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 },
+                    depth_stencil: vk::ClearDepthStencilValue {
+                        depth: 1.0,
+                        stencil: 0,
+                    },
                 });
             let csm_begin = vk::RenderingInfo::default()
                 .render_area(csm_area)
@@ -3513,10 +4214,28 @@ impl AetherisRenderer {
                 dev.cmd_set_scissor(cmd, 0, &[csm_area]);
                 if instance_count > 0 {
                     dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_csm);
-                    dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.pl_csm, 0, &[self.frames[fi].csm_set], &[]);
-                    dev.cmd_push_constants(cmd, self.pl_csm, vk::ShaderStageFlags::VERTEX, 0, &cascade.to_le_bytes());
+                    dev.cmd_bind_descriptor_sets(
+                        cmd,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.pl_csm,
+                        0,
+                        &[self.frames[fi].csm_set],
+                        &[],
+                    );
+                    dev.cmd_push_constants(
+                        cmd,
+                        self.pl_csm,
+                        vk::ShaderStageFlags::VERTEX,
+                        0,
+                        &cascade.to_le_bytes(),
+                    );
                     dev.cmd_bind_vertex_buffers(cmd, 0, &[self.arena.vertex_buffer()], &[0]);
-                    dev.cmd_bind_index_buffer(cmd, self.arena.index_buffer(), 0, vk::IndexType::UINT32);
+                    dev.cmd_bind_index_buffer(
+                        cmd,
+                        self.arena.index_buffer(),
+                        0,
+                        vk::IndexType::UINT32,
+                    );
                     let skip_ceiling = self.active_sky_zone_blend > 0.5;
                     let sky_cutoff_y = self.active_sky_zone_y - 16.0;
                     let floor_cutoff_y = self.active_sky_zone_floor_y + 18.0;
@@ -3530,38 +4249,138 @@ impl AetherisRenderer {
                             && !skip_zone_shadow
                             && csm_aabb_intersects_clip(light_vp, inst.center, inst.half_extent)
                         {
-                            dev.cmd_draw_indexed(cmd, inst.index_count, 1, inst.first_index, inst.vertex_offset, idx as u32);
+                            dev.cmd_draw_indexed(
+                                cmd,
+                                inst.index_count,
+                                1,
+                                inst.first_index,
+                                inst.vertex_offset,
+                                idx as u32,
+                            );
                         }
                     }
                 }
                 dev.cmd_end_rendering(cmd);
             }
         }
-        transition_aspect(dev, cmd, csm_img, vk::ImageAspectFlags::DEPTH, vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS, vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+        transition_aspect(
+            dev,
+            cmd,
+            csm_img,
+            vk::ImageAspectFlags::DEPTH,
+            vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
 
         // 4. Deferred G-Buffer Pass (4 MRTs + Reverse-Z Depth, single IndirectCount draw!)
-        for gimg in [t.gb_albedo_ao.image, t.gb_normal_flags.image, t.gb_pbr.image, t.gb_velocity.image] {
-            transition_image(dev, cmd, gimg, vk::ImageLayout::UNDEFINED, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags2::COLOR_ATTACHMENT_WRITE);
+        for gimg in [
+            t.gb_albedo_ao.image,
+            t.gb_normal_flags.image,
+            t.gb_pbr.image,
+            t.gb_velocity.image,
+        ] {
+            transition_image(
+                dev,
+                cmd,
+                gimg,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+            );
         }
-        transition_aspect(dev, cmd, depth_vk_img, vk::ImageAspectFlags::DEPTH, vk::ImageLayout::UNDEFINED, vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE | vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ, vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS, vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ);
+        transition_aspect(
+            dev,
+            cmd,
+            depth_vk_img,
+            vk::ImageAspectFlags::DEPTH,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
+            vk::PipelineStageFlags2::TOP_OF_PIPE | vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+            vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE
+                | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ,
+        );
 
-        let extent = vk::Extent2D { width: self.width, height: self.height };
-        let render_area = vk::Rect2D { offset: vk::Offset2D::default(), extent };
-        let viewport = vk::Viewport { x: 0.0, y: 0.0, width: self.width as f32, height: self.height as f32, min_depth: 0.0, max_depth: 1.0 };
+        let extent = vk::Extent2D {
+            width: self.width,
+            height: self.height,
+        };
+        let render_area = vk::Rect2D {
+            offset: vk::Offset2D::default(),
+            extent,
+        };
+        let viewport = vk::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: self.width as f32,
+            height: self.height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
 
         let gb_atts = [
-            vk::RenderingAttachmentInfo::default().image_view(t.gb_albedo_ao.view).image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).load_op(vk::AttachmentLoadOp::CLEAR).store_op(vk::AttachmentStoreOp::STORE).clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: [0.0; 4] } }),
-            vk::RenderingAttachmentInfo::default().image_view(t.gb_normal_flags.view).image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).load_op(vk::AttachmentLoadOp::CLEAR).store_op(vk::AttachmentStoreOp::STORE).clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: [0.0, 1.0, 0.0, 0.0] } }),
-            vk::RenderingAttachmentInfo::default().image_view(t.gb_pbr.view).image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).load_op(vk::AttachmentLoadOp::CLEAR).store_op(vk::AttachmentStoreOp::STORE).clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: [0.8, 0.0, 0.0, 0.0] } }),
-            vk::RenderingAttachmentInfo::default().image_view(t.gb_velocity.view).image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL).load_op(vk::AttachmentLoadOp::CLEAR).store_op(vk::AttachmentStoreOp::STORE).clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: [0.0; 4] } }),
+            vk::RenderingAttachmentInfo::default()
+                .image_view(t.gb_albedo_ao.view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .clear_value(vk::ClearValue {
+                    color: vk::ClearColorValue { float32: [0.0; 4] },
+                }),
+            vk::RenderingAttachmentInfo::default()
+                .image_view(t.gb_normal_flags.view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .clear_value(vk::ClearValue {
+                    color: vk::ClearColorValue {
+                        float32: [0.0, 1.0, 0.0, 0.0],
+                    },
+                }),
+            vk::RenderingAttachmentInfo::default()
+                .image_view(t.gb_pbr.view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .clear_value(vk::ClearValue {
+                    color: vk::ClearColorValue {
+                        float32: [0.8, 0.0, 0.0, 0.0],
+                    },
+                }),
+            vk::RenderingAttachmentInfo::default()
+                .image_view(t.gb_velocity.view)
+                .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::STORE)
+                .clear_value(vk::ClearValue {
+                    color: vk::ClearColorValue { float32: [0.0; 4] },
+                }),
         ];
         let gb_depth_att = vk::RenderingAttachmentInfo::default()
             .image_view(t.depth_img.view)
             .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
             .load_op(vk::AttachmentLoadOp::CLEAR)
             .store_op(vk::AttachmentStoreOp::STORE)
-            .clear_value(vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 0.0, stencil: 0 } });
-        let gb_begin = vk::RenderingInfo::default().render_area(render_area).layer_count(1).color_attachments(&gb_atts).depth_attachment(&gb_depth_att);
+            .clear_value(vk::ClearValue {
+                depth_stencil: vk::ClearDepthStencilValue {
+                    depth: 0.0,
+                    stencil: 0,
+                },
+            });
+        let gb_begin = vk::RenderingInfo::default()
+            .render_area(render_area)
+            .layer_count(1)
+            .color_attachments(&gb_atts)
+            .depth_attachment(&gb_depth_att);
 
         unsafe {
             dev.cmd_begin_rendering(cmd, &gb_begin);
@@ -3569,7 +4388,14 @@ impl AetherisRenderer {
             dev.cmd_set_scissor(cmd, 0, &[render_area]);
             if instance_count > 0 {
                 dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_gbuffer);
-                dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.pl_gbuffer, 0, &[self.frames[fi].gbuffer_set], &[]);
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.pl_gbuffer,
+                    0,
+                    &[self.frames[fi].gbuffer_set],
+                    &[],
+                );
                 dev.cmd_bind_vertex_buffers(cmd, 0, &[self.arena.vertex_buffer()], &[0]);
                 dev.cmd_bind_index_buffer(cmd, self.arena.index_buffer(), 0, vk::IndexType::UINT32);
                 dev.cmd_draw_indexed_indirect_count(
@@ -3585,10 +4411,36 @@ impl AetherisRenderer {
             dev.cmd_end_rendering(cmd);
         }
 
-        for gimg in [t.gb_albedo_ao.image, t.gb_normal_flags.image, t.gb_pbr.image, t.gb_velocity.image] {
-            transition_image(dev, cmd, gimg, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags2::COLOR_ATTACHMENT_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+        for gimg in [
+            t.gb_albedo_ao.image,
+            t.gb_normal_flags.image,
+            t.gb_pbr.image,
+            t.gb_velocity.image,
+        ] {
+            transition_image(
+                dev,
+                cmd,
+                gimg,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         }
-        transition_aspect(dev, cmd, depth_vk_img, vk::ImageAspectFlags::DEPTH, vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS, vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+        transition_aspect(
+            dev,
+            cmd,
+            depth_vk_img,
+            vk::ImageAspectFlags::DEPTH,
+            vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+            vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
 
         // 5. Build Reverse-Z Hi-Z Pyramid + Half-Res GTAO + 1/4-Res Volumetric Clouds + Froxel Fog + GI Propagate
         let hiz_src_stage = if self.has_prev_hiz {
@@ -3596,15 +4448,49 @@ impl AetherisRenderer {
         } else {
             vk::PipelineStageFlags2::TOP_OF_PIPE
         };
-        transition_image(dev, cmd, hiz_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, hiz_src_stage, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+        transition_image(
+            dev,
+            cmd,
+            hiz_img,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            hiz_src_stage,
+            vk::AccessFlags2::empty(),
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
         unsafe {
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_hiz);
             let push0: [u32; 8] = [HIZ_WIDTH, HIZ_HEIGHT, self.width, self.height, 0, 0, 0, 0];
-            dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_hiz, 0, &[self.frames[fi].hiz_mip0_set], &[]);
-            dev.cmd_push_constants(cmd, self.pl_hiz, vk::ShaderStageFlags::COMPUTE, 0, bytemuck::cast_slice(&push0));
+            dev.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pl_hiz,
+                0,
+                &[self.frames[fi].hiz_mip0_set],
+                &[],
+            );
+            dev.cmd_push_constants(
+                cmd,
+                self.pl_hiz,
+                vk::ShaderStageFlags::COMPUTE,
+                0,
+                bytemuck::cast_slice(&push0),
+            );
             dev.cmd_dispatch(cmd, HIZ_WIDTH.div_ceil(8), HIZ_HEIGHT.div_ceil(8), 1);
         }
-        transition_image_mip(dev, cmd, hiz_img, 0, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+        transition_image_mip(
+            dev,
+            cmd,
+            hiz_img,
+            0,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
         let mut src_w = HIZ_WIDTH;
         let mut src_h = HIZ_HEIGHT;
         for mip in 1..HIZ_MIPS {
@@ -3612,11 +4498,35 @@ impl AetherisRenderer {
             let dst_h = (src_h / 2).max(1);
             unsafe {
                 let push_m: [u32; 8] = [dst_w, dst_h, src_w, src_h, 1, 0, 0, 0];
-                dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_hiz, 0, &[self.frames[fi].hiz_mip_sets[(mip - 1) as usize]], &[]);
-                dev.cmd_push_constants(cmd, self.pl_hiz, vk::ShaderStageFlags::COMPUTE, 0, bytemuck::cast_slice(&push_m));
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::COMPUTE,
+                    self.pl_hiz,
+                    0,
+                    &[self.frames[fi].hiz_mip_sets[(mip - 1) as usize]],
+                    &[],
+                );
+                dev.cmd_push_constants(
+                    cmd,
+                    self.pl_hiz,
+                    vk::ShaderStageFlags::COMPUTE,
+                    0,
+                    bytemuck::cast_slice(&push_m),
+                );
                 dev.cmd_dispatch(cmd, dst_w.div_ceil(8), dst_h.div_ceil(8), 1);
             }
-            transition_image_mip(dev, cmd, hiz_img, mip, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image_mip(
+                dev,
+                cmd,
+                hiz_img,
+                mip,
+                vk::ImageLayout::GENERAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
             src_w = dst_w;
             src_h = dst_h;
         }
@@ -3624,37 +4534,152 @@ impl AetherisRenderer {
         // Half-res GTAO & Volumetric Clouds
         let half_w = (self.width / 2).max(1);
         let half_h = (self.height / 2).max(1);
-        transition_image(dev, cmd, t.gtao_img.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
-        transition_image(dev, cmd, cur_clouds_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+        transition_image(
+            dev,
+            cmd,
+            t.gtao_img.image,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            vk::AccessFlags2::empty(),
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
+        transition_image(
+            dev,
+            cmd,
+            cur_clouds_img,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            vk::AccessFlags2::empty(),
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
         unsafe {
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_gtao);
-            dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_gtao, 0, &[self.frames[fi].gtao_set], &[]);
+            dev.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pl_gtao,
+                0,
+                &[self.frames[fi].gtao_set],
+                &[],
+            );
             dev.cmd_dispatch(cmd, half_w.div_ceil(8), half_h.div_ceil(8), 1);
 
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_clouds);
-            dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_clouds, 0, &[self.frames[fi].clouds_sets[ping]], &[]);
+            dev.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pl_clouds,
+                0,
+                &[self.frames[fi].clouds_sets[ping]],
+                &[],
+            );
             dev.cmd_dispatch(cmd, half_w.div_ceil(8), half_h.div_ceil(8), 1);
         }
-        transition_image(dev, cmd, t.gtao_img.image, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-        transition_image(dev, cmd, cur_clouds_img, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+        transition_image(
+            dev,
+            cmd,
+            t.gtao_img.image,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
+        transition_image(
+            dev,
+            cmd,
+            cur_clouds_img,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
 
         // Froxel Volumetric Fog & God Rays
         if self.quality.enable_froxel_fog {
-            transition_image(dev, cmd, froxel_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+            transition_image(
+                dev,
+                cmd,
+                froxel_img,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::GENERAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            );
             unsafe {
                 dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_froxel);
-                dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_froxel, 0, &[self.frames[fi].froxel_set], &[]);
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::COMPUTE,
+                    self.pl_froxel,
+                    0,
+                    &[self.frames[fi].froxel_set],
+                    &[],
+                );
                 dev.cmd_dispatch(cmd, FROXEL_W.div_ceil(8), FROXEL_H.div_ceil(8), 1);
             }
-            transition_image(dev, cmd, froxel_img, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                froxel_img,
+                vk::ImageLayout::GENERAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         } else {
-            transition_image(dev, cmd, froxel_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE);
-            let clear = vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 1.0] };
-            let range = vk::ImageSubresourceRange { aspect_mask: vk::ImageAspectFlags::COLOR, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
+            transition_image(
+                dev,
+                cmd,
+                froxel_img,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+            );
+            let clear = vk::ClearColorValue {
+                float32: [0.0, 0.0, 0.0, 1.0],
+            };
+            let range = vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            };
             unsafe {
-                dev.cmd_clear_color_image(cmd, froxel_img, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &clear, &[range]);
+                dev.cmd_clear_color_image(
+                    cmd,
+                    froxel_img,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &clear,
+                    &[range],
+                );
             }
-            transition_image(dev, cmd, froxel_img, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                froxel_img,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         }
 
         // Coarse Voxel GI upload + 2-pass propagation (only when newly rebuilt!)
@@ -3662,13 +4687,40 @@ impl AetherisRenderer {
             && let Some(ref gi_staging) = self.frames[fi].gi_staging_buf
         {
             let gi_alb_img = self.gi_albedo_occ.as_ref().unwrap().image;
-            let gi_extent = vk::Extent3D { width: GI_DIM, height: GI_DIM, depth: GI_DIM };
-            transition_image(dev, cmd, gi_a_img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE);
-            transition_image(dev, cmd, gi_alb_img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE);
+            let gi_extent = vk::Extent3D {
+                width: GI_DIM,
+                height: GI_DIM,
+                depth: GI_DIM,
+            };
+            transition_image(
+                dev,
+                cmd,
+                gi_a_img,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+            );
+            transition_image(
+                dev,
+                cmd,
+                gi_alb_img,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+            );
             let reg_rad = vk::BufferImageCopy {
                 buffer_offset: 0,
                 image_subresource: vk::ImageSubresourceLayers {
-                    aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1,
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
                 },
                 image_extent: gi_extent,
                 ..Default::default()
@@ -3676,59 +4728,239 @@ impl AetherisRenderer {
             let reg_alb = vk::BufferImageCopy {
                 buffer_offset: self.gi_rad_bytes_len,
                 image_subresource: vk::ImageSubresourceLayers {
-                    aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1,
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
                 },
                 image_extent: gi_extent,
                 ..Default::default()
             };
             unsafe {
-                dev.cmd_copy_buffer_to_image(cmd, gi_staging.buffer, gi_a_img, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[reg_rad]);
-                dev.cmd_copy_buffer_to_image(cmd, gi_staging.buffer, gi_alb_img, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[reg_alb]);
+                dev.cmd_copy_buffer_to_image(
+                    cmd,
+                    gi_staging.buffer,
+                    gi_a_img,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &[reg_rad],
+                );
+                dev.cmd_copy_buffer_to_image(
+                    cmd,
+                    gi_staging.buffer,
+                    gi_alb_img,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &[reg_alb],
+                );
             }
-            transition_image(dev, cmd, gi_a_img, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-            transition_image(dev, cmd, gi_alb_img, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                gi_a_img,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
+            transition_image(
+                dev,
+                cmd,
+                gi_alb_img,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         }
         if self.gi_needs_propagate {
-            transition_image(dev, cmd, gi_b_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+            transition_image(
+                dev,
+                cmd,
+                gi_b_img,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::GENERAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            );
             unsafe {
                 dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_gi_prop);
-                dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_gi_prop, 0, &[self.frames[fi].gi_prop_ab_set], &[]);
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::COMPUTE,
+                    self.pl_gi_prop,
+                    0,
+                    &[self.frames[fi].gi_prop_ab_set],
+                    &[],
+                );
                 dev.cmd_dispatch(cmd, GI_DIM / 4, GI_DIM / 4, GI_DIM / 4);
             }
-            transition_image(dev, cmd, gi_b_img, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-            transition_image(dev, cmd, gi_a_img, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+            transition_image(
+                dev,
+                cmd,
+                gi_b_img,
+                vk::ImageLayout::GENERAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
+            transition_image(
+                dev,
+                cmd,
+                gi_a_img,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::ImageLayout::GENERAL,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            );
             unsafe {
-                dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_gi_prop, 0, &[self.frames[fi].gi_prop_ba_set], &[]);
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::COMPUTE,
+                    self.pl_gi_prop,
+                    0,
+                    &[self.frames[fi].gi_prop_ba_set],
+                    &[],
+                );
                 dev.cmd_dispatch(cmd, GI_DIM / 4, GI_DIM / 4, GI_DIM / 4);
             }
-            transition_image(dev, cmd, gi_a_img, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                gi_a_img,
+                vk::ImageLayout::GENERAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         }
 
         // 6. Deferred PBR Lighting + Sky + Volumetrics Composite -> hdr_opaque
-        transition_image(dev, cmd, t.hdr_opaque.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+        transition_image(
+            dev,
+            cmd,
+            t.hdr_opaque.image,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::PipelineStageFlags2::TRANSFER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::TRANSFER_READ | vk::AccessFlags2::SHADER_SAMPLED_READ,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
         unsafe {
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_deferred);
-            dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_deferred, 0, &[self.frames[fi].deferred_sets[ping]], &[]);
+            dev.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pl_deferred,
+                0,
+                &[self.frames[fi].deferred_sets[ping]],
+                &[],
+            );
             dev.cmd_dispatch(cmd, self.width.div_ceil(8), self.height.div_ceil(8), 1);
         }
 
         // 7. Copy hdr_opaque -> hdr_scene, and render Forward Realistic Water if water meshes exist
-        transition_image(dev, cmd, t.hdr_opaque.image, vk::ImageLayout::GENERAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_READ);
-        transition_image(dev, cmd, t.hdr_scene.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE);
+        transition_image(
+            dev,
+            cmd,
+            t.hdr_opaque.image,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::TRANSFER,
+            vk::AccessFlags2::TRANSFER_READ,
+        );
+        transition_image(
+            dev,
+            cmd,
+            t.hdr_scene.image,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+            vk::PipelineStageFlags2::TRANSFER,
+            vk::AccessFlags2::TRANSFER_WRITE,
+        );
         let copy_region = vk::ImageCopy {
-            src_subresource: vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 },
-            dst_subresource: vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 },
-            extent: vk::Extent3D { width: self.width, height: self.height, depth: 1 },
+            src_subresource: vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            dst_subresource: vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            extent: vk::Extent3D {
+                width: self.width,
+                height: self.height,
+                depth: 1,
+            },
             ..Default::default()
         };
         unsafe {
-            dev.cmd_copy_image(cmd, t.hdr_opaque.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, t.hdr_scene.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[copy_region]);
+            dev.cmd_copy_image(
+                cmd,
+                t.hdr_opaque.image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                t.hdr_scene.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[copy_region],
+            );
         }
 
         if self.has_water_meshes && instance_count > 0 {
-            transition_image(dev, cmd, t.hdr_opaque.image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_READ, vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-            transition_image(dev, cmd, t.hdr_scene.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE, vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags2::COLOR_ATTACHMENT_WRITE);
-            transition_aspect(dev, cmd, depth_vk_img, vk::ImageAspectFlags::DEPTH, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ, vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ | vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                t.hdr_opaque.image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_READ,
+                vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
+            transition_image(
+                dev,
+                cmd,
+                t.hdr_scene.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags2::COLOR_ATTACHMENT_READ | vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+            );
+            transition_aspect(
+                dev,
+                cmd,
+                depth_vk_img,
+                vk::ImageAspectFlags::DEPTH,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+                vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                    | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ
+                    | vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
 
             let water_col_att = [vk::RenderingAttachmentInfo::default()
                 .image_view(t.hdr_scene.view)
@@ -3751,59 +4983,187 @@ impl AetherisRenderer {
                 dev.cmd_set_viewport(cmd, 0, &[viewport]);
                 dev.cmd_set_scissor(cmd, 0, &[render_area]);
                 dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_water);
-                dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.pl_water, 0, &[self.frames[fi].water_sets[ping]], &[]);
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.pl_water,
+                    0,
+                    &[self.frames[fi].water_sets[ping]],
+                    &[],
+                );
                 dev.cmd_bind_vertex_buffers(cmd, 0, &[self.arena.vertex_buffer()], &[0]);
                 dev.cmd_bind_index_buffer(cmd, self.arena.index_buffer(), 0, vk::IndexType::UINT32);
                 for (idx, inst) in self.frame_instances.iter().enumerate() {
                     if inst.water_index_count > 0
-                        && aabb_in_frustum_planes(&self.frame_frustum_planes, inst.center, inst.half_extent)
+                        && aabb_in_frustum_planes(
+                            &self.frame_frustum_planes,
+                            inst.center,
+                            inst.half_extent,
+                        )
                     {
-                        dev.cmd_draw_indexed(cmd, inst.water_index_count, 1, inst.water_first_index, inst.vertex_offset, idx as u32);
+                        dev.cmd_draw_indexed(
+                            cmd,
+                            inst.water_index_count,
+                            1,
+                            inst.water_first_index,
+                            inst.vertex_offset,
+                            idx as u32,
+                        );
                     }
                 }
                 dev.cmd_end_rendering(cmd);
             }
 
-            transition_image(dev, cmd, t.hdr_scene.image, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags2::COLOR_ATTACHMENT_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-            transition_aspect(dev, cmd, depth_vk_img, vk::ImageAspectFlags::DEPTH, vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                t.hdr_scene.image,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
+            transition_aspect(
+                dev,
+                cmd,
+                depth_vk_img,
+                vk::ImageAspectFlags::DEPTH,
+                vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::FRAGMENT_SHADER
+                    | vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
+                    | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
+                vk::AccessFlags2::SHADER_SAMPLED_READ
+                    | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ
+                    | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         } else {
-            transition_image(dev, cmd, t.hdr_scene.image, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                t.hdr_scene.image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         }
 
         // 8. TAA -> cur_taa_img
-        transition_image(dev, cmd, cur_taa_img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+        transition_image(
+            dev,
+            cmd,
+            cur_taa_img,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            vk::AccessFlags2::empty(),
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
         unsafe {
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_taa);
-            dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_taa, 0, &[self.frames[fi].taa_sets[ping]], &[]);
+            dev.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                self.pl_taa,
+                0,
+                &[self.frames[fi].taa_sets[ping]],
+                &[],
+            );
             dev.cmd_dispatch(cmd, self.width.div_ceil(8), self.height.div_ceil(8), 1);
         }
-        transition_image(dev, cmd, cur_taa_img, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+        transition_image(
+            dev,
+            cmd,
+            cur_taa_img,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
 
         // 9. 6-Mip Physical Bloom (Jimenez Downsample + Tent Upsample)
         if self.quality.enable_bloom {
-            transition_image(dev, cmd, t.bloom_down.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+            transition_image(
+                dev,
+                cmd,
+                t.bloom_down.image,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::GENERAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            );
             let mut bw = half_w;
             let mut bh = half_h;
             for m in 0..BLOOM_MIPS {
                 let push: [u32; 4] = [bw, bh, if m == 0 { 1 } else { 0 }, 0];
                 unsafe {
-                    dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_bloom_down);
+                    dev.cmd_bind_pipeline(
+                        cmd,
+                        vk::PipelineBindPoint::COMPUTE,
+                        self.pipe_bloom_down,
+                    );
                     let ds = if m == 0 && ping == 1 {
                         self.frames[fi].bloom_down_sets[BLOOM_MIPS]
                     } else {
                         self.frames[fi].bloom_down_sets[m]
                     };
-                    dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_bloom_down, 0, &[ds], &[]);
-                    dev.cmd_push_constants(cmd, self.pl_bloom_down, vk::ShaderStageFlags::COMPUTE, 0, bytemuck::cast_slice(&push));
+                    dev.cmd_bind_descriptor_sets(
+                        cmd,
+                        vk::PipelineBindPoint::COMPUTE,
+                        self.pl_bloom_down,
+                        0,
+                        &[ds],
+                        &[],
+                    );
+                    dev.cmd_push_constants(
+                        cmd,
+                        self.pl_bloom_down,
+                        vk::ShaderStageFlags::COMPUTE,
+                        0,
+                        bytemuck::cast_slice(&push),
+                    );
                     dev.cmd_dispatch(cmd, bw.div_ceil(8), bh.div_ceil(8), 1);
                 }
-                transition_image_mip(dev, cmd, t.bloom_down.image, m as u32, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+                transition_image_mip(
+                    dev,
+                    cmd,
+                    t.bloom_down.image,
+                    m as u32,
+                    vk::ImageLayout::GENERAL,
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    vk::AccessFlags2::SHADER_SAMPLED_READ,
+                );
                 bw = (bw / 2).max(1);
                 bh = (bh / 2).max(1);
             }
 
             // Copy lowest mip of bloom_down -> lowest mip of bloom_up, then upsample m = 4..0
-            transition_image(dev, cmd, t.bloom_up.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+            transition_image(
+                dev,
+                cmd,
+                t.bloom_up.image,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::GENERAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            );
             // Actually, write bloom_up[m] from (m == BLOOM_MIPS-2 ? bloom_down[5] : bloom_up[m+1]) + bloom_down[m]!
             // That needs ZERO extra copy! Just transition bloom_up[4..0] as we go!
             for m in (0..(BLOOM_MIPS - 1)).rev() {
@@ -3812,21 +5172,63 @@ impl AetherisRenderer {
                 let push: [f32; 4] = [1.0, mw as f32, mh as f32, 0.0];
                 unsafe {
                     dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_bloom_up);
-                    dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_bloom_up, 0, &[self.frames[fi].bloom_up_sets[m]], &[]);
-                    dev.cmd_push_constants(cmd, self.pl_bloom_up, vk::ShaderStageFlags::COMPUTE, 0, bytemuck::cast_slice(&push));
+                    dev.cmd_bind_descriptor_sets(
+                        cmd,
+                        vk::PipelineBindPoint::COMPUTE,
+                        self.pl_bloom_up,
+                        0,
+                        &[self.frames[fi].bloom_up_sets[m]],
+                        &[],
+                    );
+                    dev.cmd_push_constants(
+                        cmd,
+                        self.pl_bloom_up,
+                        vk::ShaderStageFlags::COMPUTE,
+                        0,
+                        bytemuck::cast_slice(&push),
+                    );
                     dev.cmd_dispatch(cmd, mw.div_ceil(8), mh.div_ceil(8), 1);
                 }
-                transition_image_mip(dev, cmd, t.bloom_up.image, m as u32, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+                transition_image_mip(
+                    dev,
+                    cmd,
+                    t.bloom_up.image,
+                    m as u32,
+                    vk::ImageLayout::GENERAL,
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    vk::PipelineStageFlags2::COMPUTE_SHADER
+                        | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                    vk::AccessFlags2::SHADER_SAMPLED_READ,
+                );
             }
         } else {
-            transition_image(dev, cmd, t.bloom_up.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                dev,
+                cmd,
+                t.bloom_up.image,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         }
 
         // 10. Single-dispatch 256-bin Histogram Auto-Exposure
         if self.quality.enable_auto_exposure {
             unsafe {
                 dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipe_auto_exp);
-                dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.pl_auto_exp, 0, &[self.frames[fi].auto_exp_sets[ping]], &[]);
+                dev.cmd_bind_descriptor_sets(
+                    cmd,
+                    vk::PipelineBindPoint::COMPUTE,
+                    self.pl_auto_exp,
+                    0,
+                    &[self.frames[fi].auto_exp_sets[ping]],
+                    &[],
+                );
                 dev.cmd_dispatch(cmd, 1, 1, 1);
             }
             let exp_barrier = vk::BufferMemoryBarrier2::default()
@@ -3837,28 +5239,54 @@ impl AetherisRenderer {
                 .buffer(self.exposure_buf.as_ref().unwrap().buffer)
                 .offset(0)
                 .size(vk::WHOLE_SIZE);
-            let dep = vk::DependencyInfo::default().buffer_memory_barriers(std::slice::from_ref(&exp_barrier));
+            let dep = vk::DependencyInfo::default()
+                .buffer_memory_barriers(std::slice::from_ref(&exp_barrier));
             unsafe {
                 dev.cmd_pipeline_barrier2(cmd, &dep);
             }
         }
 
         // 11. AgX Tonemap + Bloom + Exposure (+ egui)
-        transition_image(dev, cmd, ldr_image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags2::COLOR_ATTACHMENT_WRITE);
+        // Headless frames reuse one LDR target, including after screenshot readback.
+        transition_image(
+            dev,
+            cmd,
+            ldr_image,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT | vk::PipelineStageFlags2::TRANSFER,
+            vk::AccessFlags2::COLOR_ATTACHMENT_WRITE | vk::AccessFlags2::TRANSFER_READ,
+            vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+            vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+        );
         let ldr_att = [vk::RenderingAttachmentInfo::default()
             .image_view(ldr_view)
             .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
             .load_op(vk::AttachmentLoadOp::CLEAR)
             .store_op(vk::AttachmentStoreOp::STORE)
-            .clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 1.0] } })];
-        let ldr_begin = vk::RenderingInfo::default().render_area(render_area).layer_count(1).color_attachments(&ldr_att);
+            .clear_value(vk::ClearValue {
+                color: vk::ClearColorValue {
+                    float32: [0.0, 0.0, 0.0, 1.0],
+                },
+            })];
+        let ldr_begin = vk::RenderingInfo::default()
+            .render_area(render_area)
+            .layer_count(1)
+            .color_attachments(&ldr_att);
 
         unsafe {
             dev.cmd_begin_rendering(cmd, &ldr_begin);
             dev.cmd_set_viewport(cmd, 0, &[viewport]);
             dev.cmd_set_scissor(cmd, 0, &[render_area]);
             dev.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipe_tonemap);
-            dev.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.pl_tonemap, 0, &[self.frames[fi].tonemap_sets[ping]], &[]);
+            dev.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.pl_tonemap,
+                0,
+                &[self.frames[fi].tonemap_sets[ping]],
+                &[],
+            );
             dev.cmd_draw(cmd, 3, 1, 0, 0);
         }
 
@@ -3873,15 +5301,40 @@ impl AetherisRenderer {
         }
 
         if let Some(rb) = readback_buf {
-            transition_image(dev, cmd, ldr_image, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags2::COLOR_ATTACHMENT_WRITE, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_READ);
+            transition_image(
+                dev,
+                cmd,
+                ldr_image,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_READ,
+            );
             let region = vk::BufferImageCopy {
                 buffer_offset: 0,
-                image_subresource: vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 },
-                image_extent: vk::Extent3D { width: self.width, height: self.height, depth: 1 },
+                image_subresource: vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                },
+                image_extent: vk::Extent3D {
+                    width: self.width,
+                    height: self.height,
+                    depth: 1,
+                },
                 ..Default::default()
             };
             unsafe {
-                dev.cmd_copy_image_to_buffer(cmd, ldr_image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, rb, &[region]);
+                dev.cmd_copy_image_to_buffer(
+                    cmd,
+                    ldr_image,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    rb,
+                    &[region],
+                );
             }
             let buf_barrier = vk::BufferMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
@@ -3891,12 +5344,23 @@ impl AetherisRenderer {
                 .buffer(rb)
                 .offset(0)
                 .size(vk::WHOLE_SIZE);
-            let dep = vk::DependencyInfo::default().buffer_memory_barriers(std::slice::from_ref(&buf_barrier));
+            let dep = vk::DependencyInfo::default()
+                .buffer_memory_barriers(std::slice::from_ref(&buf_barrier));
             unsafe {
                 dev.cmd_pipeline_barrier2(cmd, &dep);
             }
         } else if !self.is_headless {
-            transition_image(dev, cmd, ldr_image, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::PRESENT_SRC_KHR, vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT, vk::AccessFlags2::COLOR_ATTACHMENT_WRITE, vk::PipelineStageFlags2::BOTTOM_OF_PIPE, vk::AccessFlags2::empty());
+            transition_image(
+                dev,
+                cmd,
+                ldr_image,
+                vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+                vk::ImageLayout::PRESENT_SRC_KHR,
+                vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
+                vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
+                vk::AccessFlags2::empty(),
+            );
         }
 
         unsafe {
@@ -4059,8 +5523,8 @@ impl AetherisRenderer {
                 .buffer(readback_buf.buffer)
                 .offset(0)
                 .size(vk::WHOLE_SIZE);
-            let dep =
-                vk::DependencyInfo::default().buffer_memory_barriers(std::slice::from_ref(&buf_barrier));
+            let dep = vk::DependencyInfo::default()
+                .buffer_memory_barriers(std::slice::from_ref(&buf_barrier));
             unsafe {
                 dev.cmd_pipeline_barrier2(cmd, &dep);
             }
@@ -4258,20 +5722,33 @@ impl AetherisRenderer {
 }
 
 unsafe fn copy_pod<T: bytemuck::Pod>(dst: &GpuBuffer, val: &T) {
-    let ptr = dst.allocation.as_ref().unwrap().mapped_ptr().unwrap().as_ptr() as *mut u8;
+    let ptr = dst
+        .allocation
+        .as_ref()
+        .unwrap()
+        .mapped_ptr()
+        .unwrap()
+        .as_ptr() as *mut u8;
     let bytes = bytemuck::bytes_of(val);
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
     }
 }
 
-fn create_csm_resources(ctx: &VkContext, csm_res: u32) -> Result<(GpuImage, Vec<vk::ImageView>), String> {
+fn create_csm_resources(
+    ctx: &VkContext,
+    csm_res: u32,
+) -> Result<(GpuImage, Vec<vk::ImageView>), String> {
     let csm_depth = ctx.create_image(
         "csm_depth",
         vk::ImageType::TYPE_2D,
         vk::ImageViewType::TYPE_2D_ARRAY,
         vk::Format::D32_SFLOAT,
-        vk::Extent3D { width: csm_res, height: csm_res, depth: 1 },
+        vk::Extent3D {
+            width: csm_res,
+            height: csm_res,
+            depth: 1,
+        },
         1,
         4,
         vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
@@ -4297,17 +5774,62 @@ fn create_csm_resources(ctx: &VkContext, csm_res: u32) -> Result<(GpuImage, Vec<
     Ok((csm_depth, layer_views))
 }
 
-fn clear_gi_images(ctx: &VkContext, gi_a: &GpuImage, gi_b: &GpuImage, gi_alb: &GpuImage) -> Result<(), String> {
+fn clear_gi_images(
+    ctx: &VkContext,
+    gi_a: &GpuImage,
+    gi_b: &GpuImage,
+    gi_alb: &GpuImage,
+) -> Result<(), String> {
     ctx.submit_one_time(|cmd| {
-        let clear_rad = vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 1.0] };
-        let clear_alb = vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 0.0] };
-        let range = vk::ImageSubresourceRange { aspect_mask: vk::ImageAspectFlags::COLOR, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
-        for (img, clr) in [(gi_a.image, clear_rad), (gi_b.image, clear_rad), (gi_alb.image, clear_alb)] {
-            transition_image(&ctx.device, cmd, img, vk::ImageLayout::UNDEFINED, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE);
+        let clear_rad = vk::ClearColorValue {
+            float32: [0.0, 0.0, 0.0, 1.0],
+        };
+        let clear_alb = vk::ClearColorValue {
+            float32: [0.0, 0.0, 0.0, 0.0],
+        };
+        let range = vk::ImageSubresourceRange {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            base_mip_level: 0,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        for (img, clr) in [
+            (gi_a.image, clear_rad),
+            (gi_b.image, clear_rad),
+            (gi_alb.image, clear_alb),
+        ] {
+            transition_image(
+                &ctx.device,
+                cmd,
+                img,
+                vk::ImageLayout::UNDEFINED,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::AccessFlags2::empty(),
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+            );
             unsafe {
-                ctx.device.cmd_clear_color_image(cmd, img, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &clr, &[range]);
+                ctx.device.cmd_clear_color_image(
+                    cmd,
+                    img,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &clr,
+                    &[range],
+                );
             }
-            transition_image(&ctx.device, cmd, img, vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::TRANSFER, vk::AccessFlags2::TRANSFER_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+            transition_image(
+                &ctx.device,
+                cmd,
+                img,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::PipelineStageFlags2::TRANSFER,
+                vk::AccessFlags2::TRANSFER_WRITE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
+                vk::AccessFlags2::SHADER_SAMPLED_READ,
+            );
         }
     })
 }
@@ -4322,34 +5844,263 @@ fn create_screen_targets(
     let half_w = (width / 2).max(1);
     let half_h = (height / 2).max(1);
 
-    let gb_albedo_ao = ctx.create_image("gb_albedo_ao", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R8G8B8A8_UNORM, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
-    let gb_normal_flags = ctx.create_image("gb_normal_flags", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
-    let gb_pbr = ctx.create_image("gb_pbr", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
-    let gb_velocity = ctx.create_image("gb_velocity", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16_SFLOAT, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
-    let depth_img = ctx.create_image("depth_img", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::D32_SFLOAT, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::DEPTH)?;
+    let gb_albedo_ao = ctx.create_image(
+        "gb_albedo_ao",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let gb_normal_flags = ctx.create_image(
+        "gb_normal_flags",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let gb_pbr = ctx.create_image(
+        "gb_pbr",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let gb_velocity = ctx.create_image(
+        "gb_velocity",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16_SFLOAT,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let depth_img = ctx.create_image(
+        "depth_img",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::D32_SFLOAT,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::DEPTH,
+    )?;
 
-    let gtao_img = ctx.create_image("gtao_img", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16_SFLOAT, vk::Extent3D { width: half_w, height: half_h, depth: 1 }, 1, 1, vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
-    let clouds_ping = ctx.create_image("clouds_ping", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width: half_w, height: half_h, depth: 1 }, 1, 1, vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
-    let clouds_pong = ctx.create_image("clouds_pong", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width: half_w, height: half_h, depth: 1 }, 1, 1, vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
+    let gtao_img = ctx.create_image(
+        "gtao_img",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16_SFLOAT,
+        vk::Extent3D {
+            width: half_w,
+            height: half_h,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let clouds_ping = ctx.create_image(
+        "clouds_ping",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width: half_w,
+            height: half_h,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let clouds_pong = ctx.create_image(
+        "clouds_pong",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width: half_w,
+            height: half_h,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
 
-    let hdr_opaque = ctx.create_image("hdr_opaque", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_SRC, vk::ImageAspectFlags::COLOR)?;
-    let hdr_scene = ctx.create_image("hdr_scene", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST, vk::ImageAspectFlags::COLOR)?;
+    let hdr_opaque = ctx.create_image(
+        "hdr_opaque",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::STORAGE
+            | vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::TRANSFER_SRC,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let hdr_scene = ctx.create_image(
+        "hdr_scene",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::COLOR_ATTACHMENT
+            | vk::ImageUsageFlags::SAMPLED
+            | vk::ImageUsageFlags::TRANSFER_DST,
+        vk::ImageAspectFlags::COLOR,
+    )?;
 
-    let taa_ping = ctx.create_image("taa_ping", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
-    let taa_pong = ctx.create_image("taa_pong", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
+    let taa_ping = ctx.create_image(
+        "taa_ping",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let taa_pong = ctx.create_image(
+        "taa_pong",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width,
+            height,
+            depth: 1,
+        },
+        1,
+        1,
+        vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
 
-    let bloom_down = ctx.create_image("bloom_down", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width: half_w, height: half_h, depth: 1 }, BLOOM_MIPS as u32, 1, vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
-    let bloom_up = ctx.create_image("bloom_up", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, vk::Format::R16G16B16A16_SFLOAT, vk::Extent3D { width: half_w, height: half_h, depth: 1 }, BLOOM_MIPS as u32, 1, vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED, vk::ImageAspectFlags::COLOR)?;
+    let bloom_down = ctx.create_image(
+        "bloom_down",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width: half_w,
+            height: half_h,
+            depth: 1,
+        },
+        BLOOM_MIPS as u32,
+        1,
+        vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let bloom_up = ctx.create_image(
+        "bloom_up",
+        vk::ImageType::TYPE_2D,
+        vk::ImageViewType::TYPE_2D,
+        vk::Format::R16G16B16A16_SFLOAT,
+        vk::Extent3D {
+            width: half_w,
+            height: half_h,
+            depth: 1,
+        },
+        BLOOM_MIPS as u32,
+        1,
+        vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED,
+        vk::ImageAspectFlags::COLOR,
+    )?;
     let mut bloom_down_views = Vec::with_capacity(BLOOM_MIPS);
     let mut bloom_up_views = Vec::with_capacity(BLOOM_MIPS);
     for m in 0..BLOOM_MIPS as u32 {
-        bloom_down_views.push(create_image_mip_view(&ctx.device, bloom_down.image, vk::Format::R16G16B16A16_SFLOAT, m)?);
-        bloom_up_views.push(create_image_mip_view(&ctx.device, bloom_up.image, vk::Format::R16G16B16A16_SFLOAT, m)?);
+        bloom_down_views.push(create_image_mip_view(
+            &ctx.device,
+            bloom_down.image,
+            vk::Format::R16G16B16A16_SFLOAT,
+            m,
+        )?);
+        bloom_up_views.push(create_image_mip_view(
+            &ctx.device,
+            bloom_up.image,
+            vk::Format::R16G16B16A16_SFLOAT,
+            m,
+        )?);
     }
 
     let (headless_ldr, headless_readback) = if is_headless {
-        let ldr = ctx.create_image("headless_ldr", vk::ImageType::TYPE_2D, vk::ImageViewType::TYPE_2D, ldr_format, vk::Extent3D { width, height, depth: 1 }, 1, 1, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC, vk::ImageAspectFlags::COLOR)?;
-        let rb = ctx.create_buffer("headless_readback", (width * height * 4) as vk::DeviceSize, vk::BufferUsageFlags::TRANSFER_DST, MemoryLocation::GpuToCpu)?;
+        let ldr = ctx.create_image(
+            "headless_ldr",
+            vk::ImageType::TYPE_2D,
+            vk::ImageViewType::TYPE_2D,
+            ldr_format,
+            vk::Extent3D {
+                width,
+                height,
+                depth: 1,
+            },
+            1,
+            1,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+            vk::ImageAspectFlags::COLOR,
+        )?;
+        let rb = ctx.create_buffer(
+            "headless_readback",
+            (width * height * 4) as vk::DeviceSize,
+            vk::BufferUsageFlags::TRANSFER_DST,
+            MemoryLocation::GpuToCpu,
+        )?;
         (Some(ldr), Some(rb))
     } else {
         (None, None)
@@ -4448,19 +6199,43 @@ fn precompute_static_atmo_luts(
             &vk::DescriptorPoolCreateInfo::default()
                 .max_sets(2)
                 .pool_sizes(&[
-                    vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_IMAGE, descriptor_count: 2 },
-                    vk::DescriptorPoolSize { ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER, descriptor_count: 1 },
+                    vk::DescriptorPoolSize {
+                        ty: vk::DescriptorType::STORAGE_IMAGE,
+                        descriptor_count: 2,
+                    },
+                    vk::DescriptorPoolSize {
+                        ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                        descriptor_count: 1,
+                    },
                 ]),
             None,
         )
     }
     .map_err(|e| format!("static atmo pool failed: {e}"))?;
 
-    let dsl_t = create_dsl(ctx, &[dsl_binding(0, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE)])?;
-    let dsl_m = create_dsl(ctx, &[
-        dsl_binding(0, vk::DescriptorType::COMBINED_IMAGE_SAMPLER, vk::ShaderStageFlags::COMPUTE),
-        dsl_binding(1, vk::DescriptorType::STORAGE_IMAGE, vk::ShaderStageFlags::COMPUTE),
-    ])?;
+    let dsl_t = create_dsl(
+        ctx,
+        &[dsl_binding(
+            0,
+            vk::DescriptorType::STORAGE_IMAGE,
+            vk::ShaderStageFlags::COMPUTE,
+        )],
+    )?;
+    let dsl_m = create_dsl(
+        ctx,
+        &[
+            dsl_binding(
+                0,
+                vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                vk::ShaderStageFlags::COMPUTE,
+            ),
+            dsl_binding(
+                1,
+                vk::DescriptorType::STORAGE_IMAGE,
+                vk::ShaderStageFlags::COMPUTE,
+            ),
+        ],
+    )?;
 
     let (pl_t, pipe_t) = create_compute_pipeline(ctx, dsl_t, SKY_TRANSMITTANCE_COMP, 0)?;
     let (pl_m, pipe_m) = create_compute_pipeline(ctx, dsl_m, SKY_MULTISCATTER_COMP, 0)?;
@@ -4473,32 +6248,115 @@ fn precompute_static_atmo_luts(
     }
     .map_err(|e| format!("static atmo sets failed: {e}"))?;
 
-    let t_w = [vk::DescriptorImageInfo { sampler: vk::Sampler::null(), image_view: transmittance.view, image_layout: vk::ImageLayout::GENERAL }];
-    let t_r = [vk::DescriptorImageInfo { sampler, image_view: transmittance.view, image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL }];
-    let m_w = [vk::DescriptorImageInfo { sampler: vk::Sampler::null(), image_view: multiscatter.view, image_layout: vk::ImageLayout::GENERAL }];
+    let t_w = [vk::DescriptorImageInfo {
+        sampler: vk::Sampler::null(),
+        image_view: transmittance.view,
+        image_layout: vk::ImageLayout::GENERAL,
+    }];
+    let t_r = [vk::DescriptorImageInfo {
+        sampler,
+        image_view: transmittance.view,
+        image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+    }];
+    let m_w = [vk::DescriptorImageInfo {
+        sampler: vk::Sampler::null(),
+        image_view: multiscatter.view,
+        image_layout: vk::ImageLayout::GENERAL,
+    }];
     unsafe {
-        ctx.device.update_descriptor_sets(&[
-            vk::WriteDescriptorSet::default().dst_set(sets[0]).dst_binding(0).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&t_w),
-            vk::WriteDescriptorSet::default().dst_set(sets[1]).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&t_r),
-            vk::WriteDescriptorSet::default().dst_set(sets[1]).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&m_w),
-        ], &[]);
+        ctx.device.update_descriptor_sets(
+            &[
+                vk::WriteDescriptorSet::default()
+                    .dst_set(sets[0])
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                    .image_info(&t_w),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(sets[1])
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&t_r),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(sets[1])
+                    .dst_binding(1)
+                    .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                    .image_info(&m_w),
+            ],
+            &[],
+        );
     }
 
     ctx.submit_one_time(|cmd| {
-        transition_image(&ctx.device, cmd, transmittance.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+        transition_image(
+            &ctx.device,
+            cmd,
+            transmittance.image,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            vk::AccessFlags2::empty(),
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
         unsafe {
-            ctx.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipe_t);
-            ctx.device.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, pl_t, 0, &[sets[0]], &[]);
+            ctx.device
+                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipe_t);
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                pl_t,
+                0,
+                &[sets[0]],
+                &[],
+            );
             ctx.device.cmd_dispatch(cmd, 256 / 8, 64 / 8, 1);
         }
-        transition_image(&ctx.device, cmd, transmittance.image, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
-        transition_image(&ctx.device, cmd, multiscatter.image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL, vk::PipelineStageFlags2::TOP_OF_PIPE, vk::AccessFlags2::empty(), vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE);
+        transition_image(
+            &ctx.device,
+            cmd,
+            transmittance.image,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
+        transition_image(
+            &ctx.device,
+            cmd,
+            multiscatter.image,
+            vk::ImageLayout::UNDEFINED,
+            vk::ImageLayout::GENERAL,
+            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            vk::AccessFlags2::empty(),
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+        );
         unsafe {
-            ctx.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipe_m);
-            ctx.device.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, pl_m, 0, &[sets[1]], &[]);
+            ctx.device
+                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, pipe_m);
+            ctx.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                pl_m,
+                0,
+                &[sets[1]],
+                &[],
+            );
             ctx.device.cmd_dispatch(cmd, 32 / 8, 32 / 8, 1);
         }
-        transition_image(&ctx.device, cmd, multiscatter.image, vk::ImageLayout::GENERAL, vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL, vk::PipelineStageFlags2::COMPUTE_SHADER, vk::AccessFlags2::SHADER_STORAGE_WRITE, vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER, vk::AccessFlags2::SHADER_SAMPLED_READ);
+        transition_image(
+            &ctx.device,
+            cmd,
+            multiscatter.image,
+            vk::ImageLayout::GENERAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
+            vk::AccessFlags2::SHADER_STORAGE_WRITE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+            vk::AccessFlags2::SHADER_SAMPLED_READ,
+        );
     })?;
 
     unsafe {
@@ -4513,18 +6371,39 @@ fn precompute_static_atmo_luts(
     Ok(())
 }
 
-fn write_csm_samplers(ctx: &VkContext, fs: &FrameSync, hiz_sampler: vk::Sampler, csm_depth: &GpuImage) {
+fn write_csm_samplers(
+    ctx: &VkContext,
+    fs: &FrameSync,
+    hiz_sampler: vk::Sampler,
+    csm_depth: &GpuImage,
+) {
     let csm_read = [vk::DescriptorImageInfo {
         sampler: hiz_sampler,
         image_view: csm_depth.view,
         image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
     }];
     let mut writes = vec![
-        vk::WriteDescriptorSet::default().dst_set(fs.froxel_set).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&csm_read),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.froxel_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&csm_read),
     ];
     for p in 0..2 {
-        writes.push(vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(6).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&csm_read));
-        writes.push(vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(5).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&csm_read));
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(6)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&csm_read),
+        );
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(5)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&csm_read),
+        );
     }
     unsafe {
         ctx.device.update_descriptor_sets(&writes, &[]);
@@ -4556,9 +6435,27 @@ fn write_all_frame_descriptors(
     exposure_buf: &GpuBuffer,
     t: &ScreenTargets,
 ) {
-    let img_ro = |sampler, view| [vk::DescriptorImageInfo { sampler, image_view: view, image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL }];
-    let img_gen = |view| [vk::DescriptorImageInfo { sampler: vk::Sampler::null(), image_view: view, image_layout: vk::ImageLayout::GENERAL }];
-    let buf_info = |b: &GpuBuffer| [vk::DescriptorBufferInfo { buffer: b.buffer, offset: 0, range: vk::WHOLE_SIZE }];
+    let img_ro = |sampler, view| {
+        [vk::DescriptorImageInfo {
+            sampler,
+            image_view: view,
+            image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        }]
+    };
+    let img_gen = |view| {
+        [vk::DescriptorImageInfo {
+            sampler: vk::Sampler::null(),
+            image_view: view,
+            image_layout: vk::ImageLayout::GENERAL,
+        }]
+    };
+    let buf_info = |b: &GpuBuffer| {
+        [vk::DescriptorBufferInfo {
+            buffer: b.buffer,
+            offset: 0,
+            range: vk::WHOLE_SIZE,
+        }]
+    };
 
     let trans_ro = img_ro(clamp_sampler, transmittance.view);
     let ms_ro = img_ro(clamp_sampler, multiscatter.view);
@@ -4585,7 +6482,11 @@ fn write_all_frame_descriptors(
     let gb_pbr_ro = img_ro(clamp_sampler, t.gb_pbr.view);
     let gb_vel_ro = img_ro(clamp_sampler, t.gb_velocity.view);
     let depth_ro = img_ro(hiz_sampler, t.depth_img.view);
-    let depth_ds_ro = [vk::DescriptorImageInfo { sampler: hiz_sampler, image_view: t.depth_img.view, image_layout: vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL }];
+    let depth_ds_ro = [vk::DescriptorImageInfo {
+        sampler: hiz_sampler,
+        image_view: t.depth_img.view,
+        image_layout: vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+    }];
     let gtao_gen = img_gen(t.gtao_img.view);
     let gtao_ro = img_ro(clamp_sampler, t.gtao_img.view);
 
@@ -4617,56 +6518,196 @@ fn write_all_frame_descriptors(
 
     let mut writes = vec![
         // sky_view & aerial
-        vk::WriteDescriptorSet::default().dst_set(fs.sky_view_set).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&trans_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.sky_view_set).dst_binding(1).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&ms_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.sky_view_set).dst_binding(2).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&sky_gen),
-        vk::WriteDescriptorSet::default().dst_set(fs.sky_view_set).dst_binding(3).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&atmo_b),
-
-        vk::WriteDescriptorSet::default().dst_set(fs.sky_aerial_set).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&trans_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.sky_aerial_set).dst_binding(1).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&ms_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.sky_aerial_set).dst_binding(2).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&aer_gen),
-        vk::WriteDescriptorSet::default().dst_set(fs.sky_aerial_set).dst_binding(3).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&atmo_b),
-
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.sky_view_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&trans_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.sky_view_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&ms_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.sky_view_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .image_info(&sky_gen),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.sky_view_set)
+            .dst_binding(3)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&atmo_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.sky_aerial_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&trans_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.sky_aerial_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&ms_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.sky_aerial_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .image_info(&aer_gen),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.sky_aerial_set)
+            .dst_binding(3)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&atmo_b),
         // cull
-        vk::WriteDescriptorSet::default().dst_set(fs.cull_set).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&cull_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.cull_set).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&inst_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.cull_set).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&hiz_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.cull_set).dst_binding(3).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&icmd_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.cull_set).dst_binding(4).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&icnt_b),
-
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.cull_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&cull_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.cull_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&inst_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.cull_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&hiz_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.cull_set)
+            .dst_binding(3)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&icmd_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.cull_set)
+            .dst_binding(4)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&icnt_b),
         // csm & gbuffer
-        vk::WriteDescriptorSet::default().dst_set(fs.csm_set).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&csm_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.csm_set).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&inst_b),
-
-        vk::WriteDescriptorSet::default().dst_set(fs.gbuffer_set).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&frame_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.gbuffer_set).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&mat_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.gbuffer_set).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&tex_alb),
-        vk::WriteDescriptorSet::default().dst_set(fs.gbuffer_set).dst_binding(3).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&tex_nrm),
-        vk::WriteDescriptorSet::default().dst_set(fs.gbuffer_set).dst_binding(4).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&tex_spc),
-        vk::WriteDescriptorSet::default().dst_set(fs.gbuffer_set).dst_binding(5).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&inst_b),
-
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.csm_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&csm_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.csm_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&inst_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gbuffer_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&frame_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gbuffer_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&mat_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gbuffer_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&tex_alb),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gbuffer_set)
+            .dst_binding(3)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&tex_nrm),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gbuffer_set)
+            .dst_binding(4)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&tex_spc),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gbuffer_set)
+            .dst_binding(5)
+            .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+            .buffer_info(&inst_b),
         // gtao
-        vk::WriteDescriptorSet::default().dst_set(fs.gtao_set).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&frame_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.gtao_set).dst_binding(1).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&depth_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.gtao_set).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gb_nrm_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.gtao_set).dst_binding(3).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&gtao_gen),
-
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gtao_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&frame_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gtao_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&depth_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gtao_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&gb_nrm_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gtao_set)
+            .dst_binding(3)
+            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .image_info(&gtao_gen),
         // gi propagate ping-pong
-        vk::WriteDescriptorSet::default().dst_set(fs.gi_prop_ab_set).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gi_a_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.gi_prop_ab_set).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&gi_b_gen),
-        vk::WriteDescriptorSet::default().dst_set(fs.gi_prop_ab_set).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gi_alb_ro),
-
-        vk::WriteDescriptorSet::default().dst_set(fs.gi_prop_ba_set).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gi_b_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.gi_prop_ba_set).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&gi_a_gen),
-        vk::WriteDescriptorSet::default().dst_set(fs.gi_prop_ba_set).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gi_alb_ro),
-
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gi_prop_ab_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&gi_a_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gi_prop_ab_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .image_info(&gi_b_gen),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gi_prop_ab_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&gi_alb_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gi_prop_ba_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&gi_b_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gi_prop_ba_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .image_info(&gi_a_gen),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.gi_prop_ba_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&gi_alb_ro),
         // froxel fog
-        vk::WriteDescriptorSet::default().dst_set(fs.froxel_set).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&frame_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.froxel_set).dst_binding(1).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&csm_b),
-        vk::WriteDescriptorSet::default().dst_set(fs.froxel_set).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&csm_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.froxel_set).dst_binding(3).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&trans_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.froxel_set).dst_binding(4).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&sky_ro),
-        vk::WriteDescriptorSet::default().dst_set(fs.froxel_set).dst_binding(5).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&frox_gen),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.froxel_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&frame_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.froxel_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+            .buffer_info(&csm_b),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.froxel_set)
+            .dst_binding(2)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&csm_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.froxel_set)
+            .dst_binding(3)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&trans_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.froxel_set)
+            .dst_binding(4)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&sky_ro),
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.froxel_set)
+            .dst_binding(5)
+            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .image_info(&frox_gen),
     ];
 
     for p in 0..2 {
@@ -4680,61 +6721,236 @@ fn write_all_frame_descriptors(
 
         writes.extend_from_slice(&[
             // clouds
-            vk::WriteDescriptorSet::default().dst_set(fs.clouds_sets[p]).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&frame_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.clouds_sets[p]).dst_binding(1).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&trans_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.clouds_sets[p]).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&sky_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.clouds_sets[p]).dst_binding(3).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&depth_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.clouds_sets[p]).dst_binding(4).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(prev_cl_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.clouds_sets[p]).dst_binding(5).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(cur_cl_gen),
-
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.clouds_sets[p])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&frame_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.clouds_sets[p])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&trans_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.clouds_sets[p])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&sky_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.clouds_sets[p])
+                .dst_binding(3)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&depth_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.clouds_sets[p])
+                .dst_binding(4)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(prev_cl_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.clouds_sets[p])
+                .dst_binding(5)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(cur_cl_gen),
             // deferred_lit
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&frame_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(1).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&csm_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gb_alb_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(3).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gb_nrm_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(4).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gb_pbr_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(5).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&depth_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(6).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&csm_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(7).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gtao_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(8).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gi_a_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(9).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&trans_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(10).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&sky_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(11).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&aer_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(12).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(cur_cl_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(13).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&frox_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.deferred_sets[p]).dst_binding(14).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&hdr_op_gen),
-
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&frame_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&csm_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&gb_alb_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(3)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&gb_nrm_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(4)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&gb_pbr_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(5)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&depth_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(6)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&csm_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(7)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&gtao_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(8)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&gi_a_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(9)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&trans_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(10)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&sky_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(11)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&aer_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(12)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(cur_cl_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(13)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&frox_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.deferred_sets[p])
+                .dst_binding(14)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&hdr_op_gen),
             // water
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&frame_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(1).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&csm_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(2).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&inst_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(3).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&hdr_op_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(4).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&depth_ds_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(5).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&csm_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(6).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&trans_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(7).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&sky_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(8).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&aer_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(9).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(cur_cl_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.water_sets[p]).dst_binding(10).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&frox_ro),
-
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&frame_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&csm_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(&inst_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(3)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&hdr_op_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(4)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&depth_ds_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(5)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&csm_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(6)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&trans_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(7)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&sky_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(8)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&aer_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(9)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(cur_cl_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.water_sets[p])
+                .dst_binding(10)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&frox_ro),
             // taa
-            vk::WriteDescriptorSet::default().dst_set(fs.taa_sets[p]).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&post_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.taa_sets[p]).dst_binding(1).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&hdr_sc_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.taa_sets[p]).dst_binding(2).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(prev_taa_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.taa_sets[p]).dst_binding(3).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&gb_vel_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.taa_sets[p]).dst_binding(4).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&depth_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.taa_sets[p]).dst_binding(5).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(cur_taa_gen),
-
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.taa_sets[p])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&post_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.taa_sets[p])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&hdr_sc_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.taa_sets[p])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(prev_taa_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.taa_sets[p])
+                .dst_binding(3)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&gb_vel_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.taa_sets[p])
+                .dst_binding(4)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&depth_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.taa_sets[p])
+                .dst_binding(5)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(cur_taa_gen),
             // auto_exposure
-            vk::WriteDescriptorSet::default().dst_set(fs.auto_exp_sets[p]).dst_binding(0).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&post_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.auto_exp_sets[p]).dst_binding(1).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(cur_taa_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.auto_exp_sets[p]).dst_binding(2).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&exp_b),
-
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.auto_exp_sets[p])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&post_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.auto_exp_sets[p])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(cur_taa_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.auto_exp_sets[p])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(&exp_b),
             // tonemap
-            vk::WriteDescriptorSet::default().dst_set(fs.tonemap_sets[p]).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(cur_taa_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.tonemap_sets[p]).dst_binding(1).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&bloom_up0_ro),
-            vk::WriteDescriptorSet::default().dst_set(fs.tonemap_sets[p]).dst_binding(2).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&exp_b),
-            vk::WriteDescriptorSet::default().dst_set(fs.tonemap_sets[p]).dst_binding(3).descriptor_type(vk::DescriptorType::UNIFORM_BUFFER).buffer_info(&post_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.tonemap_sets[p])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(cur_taa_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.tonemap_sets[p])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&bloom_up0_ro),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.tonemap_sets[p])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(&exp_b),
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.tonemap_sets[p])
+                .dst_binding(3)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .buffer_info(&post_b),
         ]);
     }
 
@@ -4747,11 +6963,35 @@ fn write_all_frame_descriptors(
         hiz_src_infos.push(img_ro(hiz_sampler, hiz_mip_views[mip - 1]));
         hiz_dst_infos.push(img_gen(hiz_mip_views[mip]));
     }
-    writes.push(vk::WriteDescriptorSet::default().dst_set(fs.hiz_mip0_set).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&hiz_src_infos[0]));
-    writes.push(vk::WriteDescriptorSet::default().dst_set(fs.hiz_mip0_set).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&hiz_dst_infos[0]));
+    writes.push(
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.hiz_mip0_set)
+            .dst_binding(0)
+            .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+            .image_info(&hiz_src_infos[0]),
+    );
+    writes.push(
+        vk::WriteDescriptorSet::default()
+            .dst_set(fs.hiz_mip0_set)
+            .dst_binding(1)
+            .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+            .image_info(&hiz_dst_infos[0]),
+    );
     for mip in 1..HIZ_MIPS as usize {
-        writes.push(vk::WriteDescriptorSet::default().dst_set(fs.hiz_mip_sets[mip - 1]).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&hiz_src_infos[mip]));
-        writes.push(vk::WriteDescriptorSet::default().dst_set(fs.hiz_mip_sets[mip - 1]).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&hiz_dst_infos[mip]));
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.hiz_mip_sets[mip - 1])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&hiz_src_infos[mip]),
+        );
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.hiz_mip_sets[mip - 1])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&hiz_dst_infos[mip]),
+        );
     }
 
     // Mip 0 reads taa_ping at index 0 and taa_pong at index BLOOM_MIPS.
@@ -4767,8 +7007,20 @@ fn write_all_frame_descriptors(
     bd_dst_infos.push(img_gen(t.bloom_down_views[0]));
     for m in 0..=BLOOM_MIPS {
         if m < fs.bloom_down_sets.len() {
-            writes.push(vk::WriteDescriptorSet::default().dst_set(fs.bloom_down_sets[m]).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&bd_src_infos[m]));
-            writes.push(vk::WriteDescriptorSet::default().dst_set(fs.bloom_down_sets[m]).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&bd_dst_infos[m]));
+            writes.push(
+                vk::WriteDescriptorSet::default()
+                    .dst_set(fs.bloom_down_sets[m])
+                    .dst_binding(0)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(&bd_src_infos[m]),
+            );
+            writes.push(
+                vk::WriteDescriptorSet::default()
+                    .dst_set(fs.bloom_down_sets[m])
+                    .dst_binding(1)
+                    .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                    .image_info(&bd_dst_infos[m]),
+            );
         }
     }
 
@@ -4787,9 +7039,27 @@ fn write_all_frame_descriptors(
         bu_dst_infos.push(img_gen(t.bloom_up_views[m]));
     }
     for m in 0..(BLOOM_MIPS - 1) {
-        writes.push(vk::WriteDescriptorSet::default().dst_set(fs.bloom_up_sets[m]).dst_binding(0).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&bu_low_infos[m]));
-        writes.push(vk::WriteDescriptorSet::default().dst_set(fs.bloom_up_sets[m]).dst_binding(1).descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER).image_info(&bu_high_infos[m]));
-        writes.push(vk::WriteDescriptorSet::default().dst_set(fs.bloom_up_sets[m]).dst_binding(2).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&bu_dst_infos[m]));
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.bloom_up_sets[m])
+                .dst_binding(0)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&bu_low_infos[m]),
+        );
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.bloom_up_sets[m])
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .image_info(&bu_high_infos[m]),
+        );
+        writes.push(
+            vk::WriteDescriptorSet::default()
+                .dst_set(fs.bloom_up_sets[m])
+                .dst_binding(2)
+                .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
+                .image_info(&bu_dst_infos[m]),
+        );
     }
 
     unsafe {
@@ -4844,7 +7114,8 @@ mod tests {
             if renderer.pending_gi_volume.is_some() {
                 break;
             }
-            let _ = renderer.sync_lod_world_budgeted(&ctx, &mut stream_world, &camera, 2.0, 64, 2.5);
+            let _ =
+                renderer.sync_lod_world_budgeted(&ctx, &mut stream_world, &camera, 2.0, 64, 2.5);
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(uploaded_total > 0);
@@ -4888,7 +7159,11 @@ mod tests {
 
         // Move > 64.0 m and sync: triggers background GI rebuild and reuses frames[0].gi_staging_buf!
         let next_fi = renderer.frame_cursor;
-        let gi_buf_ptr = renderer.frames[next_fi].gi_staging_buf.as_ref().unwrap().buffer;
+        let gi_buf_ptr = renderer.frames[next_fi]
+            .gi_staging_buf
+            .as_ref()
+            .unwrap()
+            .buffer;
         camera.pos += DVec3::new(70.0, 0.0, 0.0);
         for _ in 0..200 {
             renderer
@@ -4904,7 +7179,11 @@ mod tests {
             .render_frame_headless(&ctx, &camera, sun_dir, 1.0 / 60.0, false)
             .expect("frame after > 64m GI update");
         assert_eq!(
-            renderer.frames[next_fi].gi_staging_buf.as_ref().unwrap().buffer,
+            renderer.frames[next_fi]
+                .gi_staging_buf
+                .as_ref()
+                .unwrap()
+                .buffer,
             gi_buf_ptr
         );
         assert!(!renderer.gi_needs_upload);
@@ -5003,9 +7282,15 @@ mod tests {
         assert!((origin.sun_scale - 1.0).abs() < 1e-6);
 
         // Deep interior returns full 1.0 blend; outside returns None
-        assert_eq!(sunset.evaluate_blend(DVec3::new(500.0, 200.0, -300.0)), Some(1.0));
+        assert_eq!(
+            sunset.evaluate_blend(DVec3::new(500.0, 200.0, -300.0)),
+            Some(1.0)
+        );
         assert_eq!(sunset.evaluate_blend(DVec3::new(0.0, 200.0, 0.0)), None);
-        assert_eq!(sunset.evaluate_blend(DVec3::new(500.0, 305.0, -300.0)), None);
+        assert_eq!(
+            sunset.evaluate_blend(DVec3::new(500.0, 305.0, -300.0)),
+            None
+        );
         assert_eq!(sunset.evaluate_blend(DVec3::new(500.0, 87.0, -300.0)), None);
 
         // Midpoint of radial fade: radius - 4.0 (halfway between radius + 8 and radius - 16)
@@ -5046,10 +7331,8 @@ mod tests {
         )
         .expect("AetherisRenderer::new");
 
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "aetheris_sky_zones_test_{}",
-            std::process::id()
-        ));
+        let tmp_dir =
+            std::env::temp_dir().join(format!("aetheris_sky_zones_test_{}", std::process::id()));
         std::fs::create_dir_all(&tmp_dir).expect("create temp dir");
         let zone_json = r#"[
             {
@@ -5209,13 +7492,19 @@ mod tests {
 
         let (swapped_partial, completers) =
             renderer.apply_atomic_lod_swaps(&stream_world, &children, false, 0.0);
-        assert!(!swapped_partial, "must NOT swap while 8th sibling is missing");
+        assert!(
+            !swapped_partial,
+            "must NOT swap while 8th sibling is missing"
+        );
         assert!(
             renderer.resident_slots.contains_key(&parent),
             "parent must stay visible until all 8 children are ready (zero holes)"
         );
         for &c in &children {
-            assert!(!renderer.is_active(c), "child {c:?} must not overlap parent");
+            assert!(
+                !renderer.is_active(c),
+                "child {c:?} must not overlap parent"
+            );
         }
         assert!(completers.contains(&children[6]));
         assert_active_disjoint(&renderer);
@@ -5308,7 +7597,10 @@ mod tests {
         let mut camera = Camera::default();
 
         // Crossing X = 0 and Z = 0 must preserve continuous world coordinates (no 10 km wrap jump)
-        camera.look_at(DVec3::new(-0.1, -540.0, -0.1), DVec3::new(10.0, -540.0, 10.0));
+        camera.look_at(
+            DVec3::new(-0.1, -540.0, -0.1),
+            DVec3::new(10.0, -540.0, 10.0),
+        );
         renderer.global_frame_idx = 0;
         let fi0 = renderer.frame_cursor;
         renderer

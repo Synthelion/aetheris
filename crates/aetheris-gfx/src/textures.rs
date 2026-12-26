@@ -182,7 +182,11 @@ fn synthesize_pattern_pbr(kind: TexturePattern) -> (Vec<u8>, Vec<f32>, f32, Vec<
                     let strata = ((v_coord * TAU * 3.0) + n2 * 1.4).sin() * 0.04;
                     let val = 0.80 + 0.11 * n0 + 0.07 * n1 + strata;
                     let h_val = (0.48 + 0.24 * n1 + 0.14 * n0 + strata * 1.5).clamp(0.15, 0.90);
-                    ([val, val, val * 1.02], h_val, [to_u8(0.12 + 0.06 * n1), 12, 42, 0])
+                    (
+                        [val, val, val * 1.02],
+                        h_val,
+                        [to_u8(0.12 + 0.06 * n1), 12, 42, 0],
+                    )
                 }
 
                 TexturePattern::BrickMortar => {
@@ -194,7 +198,11 @@ fn synthesize_pattern_pbr(kind: TexturePattern) -> (Vec<u8>, Vec<f32>, f32, Vec<
                     let is_bevel = !is_mortar && (by == 1 || by == 7 || bx == 1 || bx == 15);
                     if is_mortar {
                         let m = 0.66 + 0.06 * n0;
-                        ([m, m * 0.99, m * 0.96], 0.14 + 0.04 * n0, [to_u8(0.10), 10, 52, 0])
+                        (
+                            [m, m * 0.99, m * 0.96],
+                            0.14 + 0.04 * n0,
+                            [to_u8(0.10), 10, 52, 0],
+                        )
                     } else {
                         let block_var = hash2d((x + off) / 16, row, 13);
                         let bevel_mul = if is_bevel { 0.93 } else { 1.0 };
@@ -231,7 +239,11 @@ fn synthesize_pattern_pbr(kind: TexturePattern) -> (Vec<u8>, Vec<f32>, f32, Vec<
                         0.88 - 0.05 * vein + 0.02 * (n0 - 0.5)
                     };
                     let smooth = if border { 0.28 } else { 0.62 - 0.08 * vein };
-                    ([val, val * 0.99, val * 0.98], h_val, [to_u8(smooth), 15, 12, 0])
+                    (
+                        [val, val * 0.99, val * 0.98],
+                        h_val,
+                        [to_u8(smooth), 15, 12, 0],
+                    )
                 }
 
                 TexturePattern::SlateShingles => {
@@ -332,7 +344,8 @@ fn synthesize_pattern_pbr(kind: TexturePattern) -> (Vec<u8>, Vec<f32>, f32, Vec<
                         && ((x == 5 || x == 26) && (5..=26).contains(&y)
                             || (y == 5 || y == 26) && (5..=26).contains(&x));
                     let medallion = (7.5..=9.5).contains(&manhattan) || manhattan <= 3.0;
-                    let corner_scroll = dx >= 7.5 && dy >= 7.5 && (dx - dy).abs() <= 1.2 && dx <= 11.5;
+                    let corner_scroll =
+                        dx >= 7.5 && dy >= 7.5 && (dx - dy).abs() <= 1.2 && dx <= 11.5;
 
                     let raised = outer_rim || inner_frame || medallion || corner_scroll;
                     let val = if groove {
@@ -351,7 +364,13 @@ fn synthesize_pattern_pbr(kind: TexturePattern) -> (Vec<u8>, Vec<f32>, f32, Vec<
                     } else {
                         0.44 + 0.04 * n0
                     };
-                    let smooth = if groove { 0.56 } else if raised { 0.84 } else { 0.76 };
+                    let smooth = if groove {
+                        0.56
+                    } else if raised {
+                        0.84
+                    } else {
+                        0.76
+                    };
                     (
                         [val, val * 0.97, val * 0.88],
                         h_val,
@@ -392,21 +411,30 @@ fn synthesize_pattern_pbr(kind: TexturePattern) -> (Vec<u8>, Vec<f32>, f32, Vec<
                     if is_moss {
                         let v = 0.74 + 0.18 * n0;
                         let h_val = 0.56 + 0.28 * n0 + 0.08 * n1;
-                        ([v * 0.84, v * 1.04, v * 0.78], h_val.clamp(0.1, 1.0), [to_u8(0.10), 11, 58, 0])
+                        (
+                            [v * 0.84, v * 1.04, v * 0.78],
+                            h_val.clamp(0.1, 1.0),
+                            [to_u8(0.10), 11, 58, 0],
+                        )
                     } else if edge {
                         let v = 0.66 + 0.06 * n0;
                         ([v, v * 0.99, v * 0.97], 0.22, [to_u8(0.14), 11, 46, 0])
                     } else {
                         let v = 0.80 + 0.10 * stone_var + 0.08 * n0;
                         let h_val = 0.68 + 0.20 * stone_var + 0.08 * (n0 - 0.5);
-                        ([v, v * 1.01, v * 0.99], h_val.clamp(0.1, 1.0), [to_u8(0.20), 13, 36, 0])
+                        (
+                            [v, v * 1.01, v * 0.99],
+                            h_val.clamp(0.1, 1.0),
+                            [to_u8(0.20), 13, 36, 0],
+                        )
                     }
                 }
 
                 TexturePattern::FrostedGlass => {
                     let frame = x <= 1 || y <= 1 || x >= 30 || y >= 30;
                     let bevel = !frame && (x == 2 || y == 2 || x == 29 || y == 29);
-                    let sheen = ((x + y) % 11 == 0) || ((x + y) % 11 == 1 && (x as i32 - y as i32).abs() < 12);
+                    let sheen = ((x + y) % 11 == 0)
+                        || ((x + y) % 11 == 1 && (x as i32 - y as i32).abs() < 12);
                     if frame {
                         ([0.72, 0.76, 0.80], 0.88, [to_u8(0.45), 16, 0, 0])
                     } else if bevel {
@@ -414,7 +442,11 @@ fn synthesize_pattern_pbr(kind: TexturePattern) -> (Vec<u8>, Vec<f32>, f32, Vec<
                     } else {
                         let val = if sheen { 1.0 } else { 0.88 + 0.04 * n0 };
                         let h_val = 0.44 + 0.03 * n0;
-                        ([val * 0.95, val * 0.99, val], h_val, [to_u8(0.92), 16, 0, 0])
+                        (
+                            [val * 0.95, val * 0.99, val],
+                            h_val,
+                            [to_u8(0.92), 16, 0, 0],
+                        )
                     }
                 }
 
@@ -486,10 +518,22 @@ fn synthesize_pattern_pbr(kind: TexturePattern) -> (Vec<u8>, Vec<f32>, f32, Vec<
                     let vein = ((x + y) % 5 == 0) && cluster > 0.28;
                     let gap = n0 < 0.14 || cluster < 0.16;
                     if gap {
-                        ([0.52, 0.60, 0.48], 0.18 + 0.06 * n0, [to_u8(0.14), 11, 95, 0])
+                        (
+                            [0.52, 0.60, 0.48],
+                            0.18 + 0.06 * n0,
+                            [to_u8(0.14), 11, 95, 0],
+                        )
                     } else {
-                        let v = if vein { 0.98 } else { 0.82 + 0.14 * cluster + 0.06 * n0 };
-                        let h_val = if vein { 0.88 } else { 0.54 + 0.30 * cluster + 0.10 * n0 };
+                        let v = if vein {
+                            0.98
+                        } else {
+                            0.82 + 0.14 * cluster + 0.06 * n0
+                        };
+                        let h_val = if vein {
+                            0.88
+                        } else {
+                            0.54 + 0.30 * cluster + 0.10 * n0
+                        };
                         (
                             [v * 0.88, v, v * 0.84],
                             h_val.clamp(0.1, 1.0),

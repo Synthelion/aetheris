@@ -21,7 +21,9 @@ impl FromStr for QualityPreset {
             "medium" | "med" => Ok(Self::Medium),
             "high" => Ok(Self::High),
             "ultra" => Ok(Self::Ultra),
-            other => Err(format!("Unknown quality preset '{other}' (expected low|medium|high|ultra)")),
+            other => Err(format!(
+                "Unknown quality preset '{other}' (expected low|medium|high|ultra)"
+            )),
         }
     }
 }

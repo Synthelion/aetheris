@@ -3,7 +3,9 @@
 
 use crate::player::ControlMode;
 use aetheris_core::{QualityConfig, QualityPreset};
-use egui::{Align, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, RichText, Stroke, Vec2};
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Margin, Pos2, Rect, RichText, Stroke, Vec2,
+};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -59,8 +61,8 @@ pub fn load_world_bookmarks(world_dir: &Path) -> Result<Vec<WorldBookmark>, Stri
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let text = fs::read_to_string(&path)
-        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let text =
+        fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
     serde_json::from_str::<Vec<WorldBookmark>>(&text)
         .map_err(|e| format!("invalid {}: {e}", path.display()))
 }
@@ -215,7 +217,13 @@ pub fn draw_menu(
     ctx: &mut MenuContext<'_>,
 ) -> MenuAction {
     let viewport = egui_ctx.input(|i| i.viewport_rect());
-    paint_menu_backdrop(egui_ctx, viewport, ctx.is_title_screen, ctx.is_pause, state.page);
+    paint_menu_backdrop(
+        egui_ctx,
+        viewport,
+        ctx.is_title_screen,
+        ctx.is_pause,
+        state.page,
+    );
 
     if state.page == MenuPage::Home {
         if ctx.is_pause {
@@ -359,18 +367,16 @@ fn paint_menu_backdrop(
 
     if is_title_screen && page == MenuPage::Home {
         // Subtle left-edge gradient behind the sidebar dock, keeping the 3D viewport unobstructed.
-        let bands = 14;
         let grad_w = (viewport.width() * 0.42).clamp(320.0, 560.0);
-        for i in 0..bands {
-            let t0 = i as f32 / bands as f32;
-            let t1 = (i + 1) as f32 / bands as f32;
-            let alpha = ((1.0 - t0).powf(1.5) * 145.0) as u8;
-            let band = Rect::from_min_max(
-                Pos2::new(viewport.left() + grad_w * t0, viewport.top()),
-                Pos2::new(viewport.left() + grad_w * t1 + 0.5, viewport.bottom()),
-            );
-            painter.rect_filled(band, 0.0, Color32::from_black_alpha(alpha));
+        let mut mesh = egui::Mesh::default();
+        for (x, alpha) in [(viewport.left(), 145), (viewport.left() + grad_w, 0)] {
+            for y in [viewport.top(), viewport.bottom()] {
+                mesh.colored_vertex(Pos2::new(x, y), Color32::from_black_alpha(alpha));
+            }
         }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(2, 1, 3);
+        painter.add(mesh);
     } else {
         painter.rect_filled(viewport, 0.0, Color32::from_black_alpha(86));
     }
@@ -391,7 +397,10 @@ fn draw_title_home(
         .show(egui_ctx, |ui| {
             egui::Frame::NONE
                 .fill(Color32::from_rgba_unmultiplied(12, 16, 23, 218))
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(74, 152, 186, 130)))
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(74, 152, 186, 130),
+                ))
                 .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(18))
                 .show(ui, |ui| {
@@ -1009,7 +1018,7 @@ fn draw_waypoints_page(
                 });
             });
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("X:");
                 ui.add(egui::TextEdit::singleline(&mut state.teleport_x).desired_width(90.0));
                 ui.label("Y:");
@@ -1060,19 +1069,24 @@ fn draw_waypoints_page(
                     } else {
                         "Session waypoint (in-memory world)"
                     };
-                    ui.label(
-                        RichText::new(format!("({cx:.1}, {cy:.1}, {cz:.1})  •  {persist_hint}"))
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "({cx:.1}, {cy:.1}, {cz:.1})  •  {persist_hint}"
+                            ))
                             .monospace()
                             .size(11.0)
                             .color(Color32::from_gray(195)),
+                        )
+                        .wrap(),
                     );
                 });
             });
             ui.add_space(5.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let remaining = ui.available_width();
                 let name_w = (remaining * 0.34).clamp(120.0, 220.0);
-                let sub_w = (remaining - name_w - 220.0).max(120.0);
+                let sub_w = (remaining - name_w - 248.0).max(100.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut state.new_waypoint_name)
                         .desired_width(name_w)
@@ -1114,7 +1128,7 @@ fn draw_waypoints_page(
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(format!(
-                "Locations for '{}' ({} custom + World Spawn)",
+                "Locations for '{}' ({} waypoints + spawn)",
                 ctx.world_name,
                 ctx.world_bookmarks.len()
             ))
@@ -1166,41 +1180,22 @@ fn draw_waypoints_page(
         return out;
     }
 
-    let col_w = ((ui.available_width() - 10.0) * 0.5).max(240.0);
-    let two_cols = ui.available_width() >= 580.0;
-    if two_cols {
-        for pair in shown.chunks(2) {
-            ui.horizontal(|ui| {
-                if let Some(act) = draw_waypoint_card(ui, pair[0], col_w) {
+    let columns = if ui.available_width() >= 680.0 { 2 } else { 1 };
+    for row in shown.chunks(columns) {
+        ui.columns(columns, |cells| {
+            for (cell, bm) in cells.iter_mut().zip(row) {
+                if let Some(act) = draw_waypoint_card(cell, bm, cell.available_width()) {
                     out = Some(act);
                 }
-                if pair.len() > 1 {
-                    ui.add_space(8.0);
-                    if let Some(act) = draw_waypoint_card(ui, pair[1], col_w) {
-                        out = Some(act);
-                    }
-                }
-            });
-            ui.add_space(6.0);
-        }
-    } else {
-        let full_w = ui.available_width();
-        for bm in shown {
-            if let Some(act) = draw_waypoint_card(ui, bm, full_w) {
-                out = Some(act);
             }
-            ui.add_space(6.0);
-        }
+        });
+        ui.add_space(6.0);
     }
 
     out
 }
 
-fn draw_waypoint_card(
-    ui: &mut egui::Ui,
-    bm: &WorldBookmark,
-    width: f32,
-) -> Option<MenuAction> {
+fn draw_waypoint_card(ui: &mut egui::Ui, bm: &WorldBookmark, width: f32) -> Option<MenuAction> {
     let mut out = None;
     let tag_text = if bm.tag.is_empty() {
         "Waypoint"
@@ -1234,11 +1229,14 @@ fn draw_waypoint_card(
                                 .color(Color32::from_rgb(248, 250, 255)),
                         );
                     });
-                ui.label(
-                    RichText::new(&bm.name)
-                        .strong()
-                        .size(13.5)
-                        .color(Color32::from_rgb(242, 246, 252)),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&bm.name)
+                            .strong()
+                            .size(13.5)
+                            .color(Color32::from_rgb(242, 246, 252)),
+                    )
+                    .wrap(),
                 );
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
@@ -1259,16 +1257,16 @@ fn draw_waypoint_card(
             }
 
             ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!(
+                    "{:.0}, {:.0}, {:.0}  •  {}",
+                    bm.pos[0], bm.pos[1], bm.pos[2], bm.default_mode
+                ))
+                .monospace()
+                .size(10.5)
+                .color(Color32::from_gray(152)),
+            );
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{:.0}, {:.0}, {:.0}  •  {}",
-                        bm.pos[0], bm.pos[1], bm.pos[2], bm.default_mode
-                    ))
-                    .monospace()
-                    .size(10.5)
-                    .color(Color32::from_gray(152)),
-                );
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     if ui_button(ui, "Fly [F1]", 72.0, 24.0, ButtonStyle::Default).clicked() {
                         out = Some(MenuAction::Teleport {
@@ -1402,16 +1400,28 @@ fn draw_controls_page(ui: &mut egui::Ui, ctx: &mut MenuContext<'_>) {
             "Movement & Camera",
             &[
                 ("W / A / S / D", "Move horizontally / Fly along camera view"),
-                ("Space / L-Shift", "Ascend / Descend (Freecam) • Jump / Sprint (Explorer)"),
+                (
+                    "Space / L-Shift",
+                    "Ascend / Descend (Freecam) • Jump / Sprint (Explorer)",
+                ),
                 ("Left Ctrl", "4x Speed Boost (Freecam) • Sprint (Explorer)"),
-                ("Mouse Wheel", "Logarithmic fly speed adjustment (0.5–2000 m/s)"),
-                ("Right Drag / Tab", "Orbit look or toggle locked FPS mouse capture"),
+                (
+                    "Mouse Wheel",
+                    "Logarithmic fly speed adjustment (0.5–2000 m/s)",
+                ),
+                (
+                    "Right Drag / Tab",
+                    "Orbit look or toggle locked FPS mouse capture",
+                ),
             ],
         ),
         (
             "Modes, HUD & Atmosphere",
             &[
-                ("F1 / F2 / F4", "Switch Freecam / Explorer (Walk) / Builder mode"),
+                (
+                    "F1 / F2 / F4",
+                    "Switch Freecam / Explorer (Walk) / Builder mode",
+                ),
                 ("F3", "Toggle Telemetry & Profiler HUD"),
                 ("F5", "Toggle Quick Environment & Atmosphere Tweaks"),
                 ("H", "Photo Mode (hide/show all HUD overlays)"),
@@ -1424,10 +1434,22 @@ fn draw_controls_page(ui: &mut egui::Ui, ctx: &mut MenuContext<'_>) {
             "Builder Mode Tools [F4]",
             &[
                 ("1 – 9", "Select Hotbar material slot"),
-                ("LMB / RMB / MMB", "Break / Place brush / Eyedropper pick block"),
-                ("Single / Cube / Sphere", "Brush shapes with Radius 1–5 slider"),
-                ("Pos1 / Pos2 / Fill", "Region selection & fill (up to 250k blocks)"),
-                ("Copy / Rotate 90° / Paste", "In-memory voxel clipboard schematic tools"),
+                (
+                    "LMB / RMB / MMB",
+                    "Break / Place brush / Eyedropper pick block",
+                ),
+                (
+                    "Single / Cube / Sphere",
+                    "Brush shapes with Radius 1–5 slider",
+                ),
+                (
+                    "Pos1 / Pos2 / Fill",
+                    "Region selection & fill (up to 250k blocks)",
+                ),
+                (
+                    "Copy / Rotate 90° / Paste",
+                    "In-memory voxel clipboard schematic tools",
+                ),
                 ("Ctrl+Z / Ctrl+Y", "Undo / Redo up to 256 edit actions"),
                 ("Ctrl+S", "Save edits to edits.aethdelta"),
             ],

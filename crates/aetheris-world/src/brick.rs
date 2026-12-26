@@ -183,6 +183,12 @@ impl Brick {
 
     /// Deserialize a brick from an LZ4-compressed byte blob.
     pub fn decompress_lz4(data: &[u8]) -> Result<Self, String> {
+        // The size prefix is supplied by the archive, not by the allocator.
+        const MAX_RAW: usize = 8 + 2 * u16::MAX as usize + 2 * BRICK_VOLUME;
+        let (size, _) = lz4_flex::block::uncompressed_size(data).map_err(|e| e.to_string())?;
+        if size > MAX_RAW {
+            return Err("oversized brick payload".into());
+        }
         let raw = lz4_flex::decompress_size_prepended(data)
             .map_err(|e| format!("lz4 decompress failed: {e}"))?;
         if raw.is_empty() {
@@ -202,6 +208,12 @@ impl Brick {
                 }
                 let bits_per_block = raw[1];
                 let pal_len = u16::from_le_bytes([raw[2], raw[3]]) as usize;
+                if !matches!(bits_per_block, 1 | 2 | 4 | 8 | 16)
+                    || pal_len == 0
+                    || pal_len > (1 << bits_per_block)
+                {
+                    return Err("invalid brick palette layout".into());
+                }
                 let mut offset = 4;
                 if raw.len() < offset + pal_len * 2 + 4 {
                     return Err("truncated paletted brick palette".into());
@@ -212,10 +224,13 @@ impl Brick {
                     palette.push(id);
                     offset += 2;
                 }
-                let word_len = u32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap()) as usize;
+                let word_len =
+                    u32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap()) as usize;
                 offset += 4;
-                if raw.len() < offset + word_len * 8 {
-                    return Err("truncated paletted brick words".into());
+                if word_len != BRICK_VOLUME.div_ceil(64 / bits_per_block as usize)
+                    || raw.len() != offset + word_len * 8
+                {
+                    return Err("invalid paletted brick word count".into());
                 }
                 let mut words = Vec::with_capacity(word_len);
                 for _ in 0..word_len {
@@ -285,6 +300,15 @@ fn repack_words(old_words: &[u64], old_bits: u8, new_bits: u8) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_brick_layout_is_rejected_before_sampling() {
+        for bits in [0, 1, 64] {
+            let raw = [1, bits, 1, 0, 0, 0, 0, 0, 0, 0];
+            assert!(Brick::decompress_lz4(&lz4_flex::compress_prepend_size(&raw)).is_err());
+        }
+        assert!(Brick::decompress_lz4(&u32::MAX.to_le_bytes()).is_err());
+    }
 
     #[test]
     fn uniform_to_paletted_and_compact_roundtrip() {

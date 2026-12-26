@@ -209,7 +209,9 @@ fn flush_copies(
             );
         let post_dep =
             vk::DependencyInfo::default().memory_barriers(std::slice::from_ref(&post_barrier));
-        fc.ctx.device.cmd_pipeline_barrier2(fc.upload_cmd, &post_dep);
+        fc.ctx
+            .device
+            .cmd_pipeline_barrier2(fc.upload_cmd, &post_dep);
 
         fc.ctx
             .device
@@ -746,7 +748,10 @@ mod tests {
         assert_eq!(staging_target_capacity(1024 * 1024), 1024 * 1024);
         assert_eq!(staging_target_capacity(3 * 1024 * 1024), 4 * 1024 * 1024);
         assert_eq!(staging_target_capacity(9 * 1024 * 1024), 16 * 1024 * 1024);
-        assert_eq!(staging_target_capacity(200 * 1024 * 1024), MAX_STAGING_BYTES);
+        assert_eq!(
+            staging_target_capacity(200 * 1024 * 1024),
+            MAX_STAGING_BYTES
+        );
     }
 
     #[test]
@@ -791,10 +796,7 @@ mod tests {
         };
         let h3 = arena.upload_meshes_batch(&ctx, &[medium_mesh]).unwrap();
         assert_eq!(arena.staging_capacity, 4 * 1024 * 1024);
-        assert_eq!(
-            arena.staging_buf.as_ref().unwrap().size,
-            4 * 1024 * 1024
-        );
+        assert_eq!(arena.staging_buf.as_ref().unwrap().size, 4 * 1024 * 1024);
 
         for h in h1.into_iter().chain(h2).chain(h3) {
             arena.free_mesh(h);

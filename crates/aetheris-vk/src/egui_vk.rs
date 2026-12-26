@@ -45,8 +45,9 @@ impl EguiVkRenderer {
             ..Default::default()
         }];
         let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
-        let descriptor_set_layout = unsafe { ctx.device.create_descriptor_set_layout(&dsl_info, None) }
-            .map_err(|e| format!("egui dsl failed: {e}"))?;
+        let descriptor_set_layout =
+            unsafe { ctx.device.create_descriptor_set_layout(&dsl_info, None) }
+                .map_err(|e| format!("egui dsl failed: {e}"))?;
 
         let pool_sizes = [vk::DescriptorPoolSize {
             ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
@@ -74,13 +75,17 @@ impl EguiVkRenderer {
         let vert_words = bytes_to_words(EGUI_VERT);
         let frag_words = bytes_to_words(EGUI_FRAG);
         let vert_mod = unsafe {
-            ctx.device
-                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert_words), None)
+            ctx.device.create_shader_module(
+                &vk::ShaderModuleCreateInfo::default().code(&vert_words),
+                None,
+            )
         }
         .map_err(|e| format!("egui vert module failed: {e}"))?;
         let frag_mod = unsafe {
-            ctx.device
-                .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag_words), None)
+            ctx.device.create_shader_module(
+                &vk::ShaderModuleCreateInfo::default().code(&frag_words),
+                None,
+            )
         }
         .map_err(|e| format!("egui frag module failed: {e}"))?;
 
@@ -197,7 +202,11 @@ impl EguiVkRenderer {
         })
     }
 
-    pub fn update_textures(&mut self, ctx: &VkContext, delta: &egui::TexturesDelta) -> Result<(), String> {
+    pub fn update_textures(
+        &mut self,
+        ctx: &VkContext,
+        delta: &egui::TexturesDelta,
+    ) -> Result<(), String> {
         for (id, image_delta) in &delta.set {
             let egui::ImageData::Color(color_img) = &image_delta.image;
             let [w, h] = [color_img.size[0] as u32, color_img.size[1] as u32];
@@ -209,13 +218,23 @@ impl EguiVkRenderer {
             if let Some(pos) = image_delta.pos
                 && let Some(existing) = self.textures.get(id)
             {
-                self.upload_subimage(ctx, &existing.image, pos[0] as i32, pos[1] as i32, w, h, &pixels)?;
+                self.upload_subimage(
+                    ctx,
+                    &existing.image,
+                    pos[0] as i32,
+                    pos[1] as i32,
+                    w,
+                    h,
+                    &pixels,
+                )?;
                 continue;
             }
 
             if let Some(old) = self.textures.remove(id) {
                 unsafe {
-                    let _ = ctx.device.free_descriptor_sets(self.descriptor_pool, &[old.set]);
+                    let _ = ctx
+                        .device
+                        .free_descriptor_sets(self.descriptor_pool, &[old.set]);
                 }
                 ctx.destroy_image(old.image);
             }
@@ -225,7 +244,11 @@ impl EguiVkRenderer {
                 vk::ImageType::TYPE_2D,
                 vk::ImageViewType::TYPE_2D,
                 vk::Format::R8G8B8A8_SRGB,
-                vk::Extent3D { width: w, height: h, depth: 1 },
+                vk::Extent3D {
+                    width: w,
+                    height: h,
+                    depth: 1,
+                },
                 1,
                 1,
                 vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
@@ -259,7 +282,9 @@ impl EguiVkRenderer {
         for id in &delta.free {
             if let Some(old) = self.textures.remove(id) {
                 unsafe {
-                    let _ = ctx.device.free_descriptor_sets(self.descriptor_pool, &[old.set]);
+                    let _ = ctx
+                        .device
+                        .free_descriptor_sets(self.descriptor_pool, &[old.set]);
                 }
                 ctx.destroy_image(old.image);
             }
@@ -267,14 +292,27 @@ impl EguiVkRenderer {
         Ok(())
     }
 
-    fn upload_full_image(&self, ctx: &VkContext, image: &GpuImage, w: u32, h: u32, pixels: &[u8]) -> Result<(), String> {
+    fn upload_full_image(
+        &self,
+        ctx: &VkContext,
+        image: &GpuImage,
+        w: u32,
+        h: u32,
+        pixels: &[u8],
+    ) -> Result<(), String> {
         let staging = ctx.create_buffer(
             "egui_img_staging",
             pixels.len() as vk::DeviceSize,
             vk::BufferUsageFlags::TRANSFER_SRC,
             MemoryLocation::CpuToGpu,
         )?;
-        let ptr = staging.allocation.as_ref().unwrap().mapped_ptr().unwrap().as_ptr() as *mut u8;
+        let ptr = staging
+            .allocation
+            .as_ref()
+            .unwrap()
+            .mapped_ptr()
+            .unwrap()
+            .as_ptr() as *mut u8;
         unsafe {
             std::ptr::copy_nonoverlapping(pixels.as_ptr(), ptr, pixels.len());
         }
@@ -301,7 +339,11 @@ impl EguiVkRenderer {
                     layer_count: 1,
                 },
                 image_offset: vk::Offset3D::default(),
-                image_extent: vk::Extent3D { width: w, height: h, depth: 1 },
+                image_extent: vk::Extent3D {
+                    width: w,
+                    height: h,
+                    depth: 1,
+                },
             };
             unsafe {
                 ctx.device.cmd_copy_buffer_to_image(
@@ -345,7 +387,13 @@ impl EguiVkRenderer {
             vk::BufferUsageFlags::TRANSFER_SRC,
             MemoryLocation::CpuToGpu,
         )?;
-        let ptr = staging.allocation.as_ref().unwrap().mapped_ptr().unwrap().as_ptr() as *mut u8;
+        let ptr = staging
+            .allocation
+            .as_ref()
+            .unwrap()
+            .mapped_ptr()
+            .unwrap()
+            .as_ptr() as *mut u8;
         unsafe {
             std::ptr::copy_nonoverlapping(pixels.as_ptr(), ptr, pixels.len());
         }
@@ -372,7 +420,11 @@ impl EguiVkRenderer {
                     layer_count: 1,
                 },
                 image_offset: vk::Offset3D { x, y, z: 0 },
-                image_extent: vk::Extent3D { width: w, height: h, depth: 1 },
+                image_extent: vk::Extent3D {
+                    width: w,
+                    height: h,
+                    depth: 1,
+                },
             };
             unsafe {
                 ctx.device.cmd_copy_buffer_to_image(
@@ -486,9 +538,21 @@ impl EguiVkRenderer {
         let vb = self.vertex_buffers[frame_idx].as_ref().unwrap();
         let ib = self.index_buffers[frame_idx].as_ref().unwrap();
         unsafe {
-            let vp = vb.allocation.as_ref().unwrap().mapped_ptr().unwrap().as_ptr() as *mut u8;
+            let vp = vb
+                .allocation
+                .as_ref()
+                .unwrap()
+                .mapped_ptr()
+                .unwrap()
+                .as_ptr() as *mut u8;
             std::ptr::copy_nonoverlapping(vbytes.as_ptr(), vp, vbytes.len());
-            let ip = ib.allocation.as_ref().unwrap().mapped_ptr().unwrap().as_ptr() as *mut u8;
+            let ip = ib
+                .allocation
+                .as_ref()
+                .unwrap()
+                .mapped_ptr()
+                .unwrap()
+                .as_ptr() as *mut u8;
             std::ptr::copy_nonoverlapping(ibytes.as_ptr(), ip, ibytes.len());
         }
 
@@ -516,7 +580,8 @@ impl EguiVkRenderer {
                 0,
                 bytemuck::bytes_of(&screen_pts),
             );
-            ctx.device.cmd_bind_vertex_buffers(cmd, 0, &[vb.buffer], &[0]);
+            ctx.device
+                .cmd_bind_vertex_buffers(cmd, 0, &[vb.buffer], &[0]);
             ctx.device
                 .cmd_bind_index_buffer(cmd, ib.buffer, 0, vk::IndexType::UINT32);
 
@@ -533,8 +598,14 @@ impl EguiVkRenderer {
                     &[tex.set],
                     &[],
                 );
-                ctx.device
-                    .cmd_draw_indexed(cmd, d.index_count, 1, d.first_index, d.vertex_offset, 0);
+                ctx.device.cmd_draw_indexed(
+                    cmd,
+                    d.index_count,
+                    1,
+                    d.first_index,
+                    d.vertex_offset,
+                    0,
+                );
             }
         }
         Ok(())
@@ -553,8 +624,10 @@ impl EguiVkRenderer {
         unsafe {
             ctx.device.destroy_sampler(self.sampler, None);
             ctx.device.destroy_pipeline(self.pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.pipeline_layout, None);
-            ctx.device.destroy_descriptor_pool(self.descriptor_pool, None);
+            ctx.device
+                .destroy_pipeline_layout(self.pipeline_layout, None);
+            ctx.device
+                .destroy_descriptor_pool(self.descriptor_pool, None);
             ctx.device
                 .destroy_descriptor_set_layout(self.descriptor_set_layout, None);
         }

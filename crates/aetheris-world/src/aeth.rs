@@ -6,8 +6,7 @@ use crate::brick::{Brick, BrickStorage};
 use crate::lod::downsample_2x2x2_bricks;
 use crate::mc_import::import_mca_region_file;
 use aetheris_core::{
-    BlockId, BlockShape, BrickCoord, MaterialDef, MaterialRegistry, PaletteManifest,
-    TexturePattern,
+    BlockId, BlockShape, BrickCoord, MaterialDef, MaterialRegistry, PaletteManifest, TexturePattern,
 };
 use ahash::AHashMap;
 use rayon::prelude::*;
@@ -120,21 +119,58 @@ pub(crate) fn read_pack_exact_at(file: &File, offset: u64, buf: &mut [u8]) -> Re
 /// Convert a Minecraft save directory (`save_dir/region/*.mca`) into a streaming `.aeth` archive
 /// (`lod_0..lod_5`, `palette.json`, `manifest.json`) while keeping peak RAM under 600 MiB.
 pub fn convert_mca_dir_to_aeth(save_dir: &Path, out_dir: &Path) -> Result<AethManifest, String> {
+    if out_dir
+        .try_exists()
+        .map_err(|e| format!("check {}: {e}", out_dir.display()))?
+    {
+        return Err(format!(
+            "{} already exists; choose a new output directory",
+            out_dir.display()
+        ));
+    }
     let region_dir = save_dir.join("region");
     let mut mca_files: Vec<PathBuf> = fs::read_dir(&region_dir)
         .map_err(|e| format!("failed to read {}: {e}", region_dir.display()))?
-        .filter_map(|res| res.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("mca"))
-        .collect();
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("failed scanning {}: {e}", region_dir.display()))?;
+    mca_files.retain(|p| p.extension().is_some_and(|e| e == "mca"));
 
     if mca_files.is_empty() {
         return Err(format!("no .mca files found in {}", region_dir.display()));
     }
     mca_files.sort();
 
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("failed to create {}: {e}", out_dir.display()))?;
+    let parent = out_dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+    let staging = tempfile::Builder::new()
+        .prefix(".import-")
+        .tempdir_in(parent)
+        .map_err(|e| format!("stage import in {}: {e}", parent.display()))?;
+    // Keep the manifest below the discovery directory until the archive is complete.
+    let archive = staging.path().join("archive");
+    fs::create_dir(&archive).map_err(|e| format!("create staging directory: {e}"))?;
+    let manifest = build_archive(save_dir, &archive, &mca_files)?;
+    crate::AethStreamWorld::open(&archive)?;
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, &archive, CWD, out_dir, RenameFlags::NOREPLACE)
+            .map_err(|e| format!("publish {}: {e}", out_dir.display()))?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    fs::rename(&archive, out_dir).map_err(|e| format!("publish {}: {e}", out_dir.display()))?;
+    Ok(manifest)
+}
 
+fn build_archive(
+    save_dir: &Path,
+    out_dir: &Path,
+    mca_files: &[PathBuf],
+) -> Result<AethManifest, String> {
     let summary_path = save_dir.join("world_build_summary.json");
     let has_summary = summary_path.exists();
     let custom_spawn = if has_summary {
@@ -163,13 +199,13 @@ pub fn convert_mca_dir_to_aeth(save_dir: &Path, out_dir: &Path) -> Result<AethMa
     for batch in mca_files.chunks(2) {
         let base_len = registry.len();
         let batch_results: Vec<RegionBatchItem> = batch
-                .par_iter()
-                .map(|mca_path| {
-                    let mut local_reg = registry.clone();
-                    let (bricks, count) = import_mca_region_file(mca_path, &mut local_reg)?;
-                    Ok((bricks, count, local_reg))
-                })
-                .collect();
+            .par_iter()
+            .map(|mca_path| {
+                let mut local_reg = registry.clone();
+                let (bricks, count) = import_mca_region_file(mca_path, &mut local_reg)?;
+                Ok((bricks, count, local_reg))
+            })
+            .collect();
 
         for res in batch_results {
             let (mut bricks, block_count, local_reg) = res?;
@@ -233,8 +269,7 @@ pub fn convert_mca_dir_to_aeth(save_dir: &Path, out_dir: &Path) -> Result<AethMa
     write_aeth_index(&out_dir.join("lod_0.aethidx"), &lod0_index)?;
 
     if !any_bricks {
-        bounds_min = [0, 0, 0];
-        bounds_max = [0, 0, 0];
+        return Err("no occupied bricks found in Minecraft save".into());
     }
 
     let mut lod_counts = [0usize; 6];
@@ -284,8 +319,7 @@ pub fn convert_mca_dir_to_aeth(save_dir: &Path, out_dir: &Path) -> Result<AethMa
                             decoded[slot] = Some(Brick::decompress_lz4(&buf)?);
                         }
                     }
-                    let refs: [Option<&Brick>; 8] =
-                        std::array::from_fn(|i| decoded[i].as_ref());
+                    let refs: [Option<&Brick>; 8] = std::array::from_fn(|i| decoded[i].as_ref());
                     Ok(downsample_2x2x2_bricks(&refs, &registry)
                         .map(|b| (*parent_coord, b.compress_lz4())))
                 })
@@ -389,10 +423,7 @@ pub(crate) fn read_aeth_manifest(path: &Path) -> Result<AethManifest, String> {
     json_io::decode_manifest(&val)
 }
 
-pub(crate) fn write_palette_manifest(
-    path: &Path,
-    palette: &PaletteManifest,
-) -> Result<(), String> {
+pub(crate) fn write_palette_manifest(path: &Path, palette: &PaletteManifest) -> Result<(), String> {
     let json = json_io::format_palette(palette);
     fs::write(path, json).map_err(|e| format!("failed writing {}: {e}", path.display()))
 }
@@ -599,10 +630,7 @@ mod json_io {
                 }
                 if b == b'\\' {
                     self.pos += 1;
-                    let esc = *self
-                        .bytes
-                        .get(self.pos)
-                        .ok_or("unterminated JSON escape")?;
+                    let esc = *self.bytes.get(self.pos).ok_or("unterminated JSON escape")?;
                     self.pos += 1;
                     match esc {
                         b'"' => out.push('"'),
@@ -654,8 +682,8 @@ mod json_io {
                     break;
                 }
             }
-            let s = std::str::from_utf8(&self.bytes[start..self.pos])
-                .map_err(|_| "invalid number")?;
+            let s =
+                std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| "invalid number")?;
             let int_val = if !s.contains(['.', 'e', 'E']) {
                 s.parse::<i64>().ok()
             } else {
@@ -753,7 +781,9 @@ mod json_io {
         let max_lod = v
             .get("max_lod")
             .and_then(|x| x.as_i64())
-            .ok_or("manifest missing max_lod")? as u8;
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|&n| n <= 5)
+            .ok_or("invalid or missing max_lod")?;
         let sp_arr = v
             .get("spawn_pos")
             .and_then(|x| x.as_array())

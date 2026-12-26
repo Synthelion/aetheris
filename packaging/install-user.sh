@@ -13,12 +13,13 @@ ICON_PNG_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor/256x256/apps"
 
 BIN_SRC="${ROOT_DIR}/target/release/aetheris"
 if [[ ! -x "${BIN_SRC}" ]]; then
-    echo "Release binary missing at ${BIN_SRC}. Building with cargo build --release..."
-    (cd "${ROOT_DIR}" && cargo build --release)
+    echo "Release binary missing at ${BIN_SRC}. Building with cargo build --release --locked..."
+    (cd "${ROOT_DIR}" && cargo build --release --locked)
 fi
 
 mkdir -p "${BIN_DIR}" "${WORLDS_DIR}" "${APPS_DIR}" "${ICON_SVG_DIR}" "${ICON_PNG_DIR}"
 
+install -Dm644 "${ROOT_DIR}/LICENSE" "${DATA_DIR}/LICENSE"
 install -m755 "${BIN_SRC}" "${BIN_DIR}/aetheris"
 install -m644 "${SCRIPT_DIR}/aetheris.svg" "${ICON_SVG_DIR}/aetheris.svg"
 if [[ -f "${SCRIPT_DIR}/aetheris.png" ]]; then

@@ -49,8 +49,11 @@ pub fn raycast_voxel(
     let mut cached_bc: Option<BrickCoord> = None;
     let mut cached_brick = None;
 
+    split_block_coord(ix, iy, iz)?;
     let mut sample_block = |x: i64, y: i64, z: i64| -> BlockId {
-        let (bc, [lx, ly, lz]) = split_block_coord(x, y, z);
+        let Some((bc, [lx, ly, lz])) = split_block_coord(x, y, z) else {
+            return BlockId::AIR;
+        };
         if cached_bc != Some(bc) {
             cached_bc = Some(bc);
             cached_brick = world.get_brick(LodCoord::new(0, bc));
@@ -60,7 +63,8 @@ pub fn raycast_voxel(
             .map_or(BlockId::AIR, |b| b.get(lx, ly, lz))
     };
 
-    let is_hit = |id: BlockId| -> bool { id != BlockId::AIR && (hit_water || id != BlockId::WATER) };
+    let is_hit =
+        |id: BlockId| -> bool { id != BlockId::AIR && (hit_water || id != BlockId::WATER) };
 
     // Handle rays originating inside a non-air voxel safely.
     let start_id = sample_block(ix, iy, iz);
@@ -160,14 +164,8 @@ mod tests {
         assert!((hit.distance - 4.5).abs() < 1e-9);
 
         // Positive coords, hitting water when hit_water == true
-        let water_hit = raycast_voxel(
-            &mut stream,
-            DVec3::new(0.5, 2.5, 0.5),
-            DVec3::X,
-            32.0,
-            true,
-        )
-        .expect("should hit water");
+        let water_hit = raycast_voxel(&mut stream, DVec3::new(0.5, 2.5, 0.5), DVec3::X, 32.0, true)
+            .expect("should hit water");
         assert_eq!(water_hit.block, [3, 2, 0]);
         assert_eq!(water_hit.block_id, BlockId::WATER);
         assert_eq!(water_hit.place, [2, 2, 0]);
@@ -189,6 +187,8 @@ mod tests {
 
         // Zero direction or out of range returns None
         assert!(raycast_voxel(&mut stream, DVec3::ZERO, DVec3::ZERO, 10.0, false).is_none());
-        assert!(raycast_voxel(&mut stream, DVec3::new(0.5, 2.5, 0.5), DVec3::X, 2.0, true).is_none());
+        assert!(
+            raycast_voxel(&mut stream, DVec3::new(0.5, 2.5, 0.5), DVec3::X, 2.0, true).is_none()
+        );
     }
 }

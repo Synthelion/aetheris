@@ -570,6 +570,15 @@ void main() {
             }
         }
 
+        // A distant haze deck gives exposed sky below floating terrain a depth cue.
+        if (rd.y < -0.02 && frame.cloud_layer_params.w > 0.5) {
+            float depth_mix = smoothstep(0.02, 0.62, -rd.y);
+            vec2 plane = rd.xz / (-rd.y + 0.06) + frame.cam_world_pos_alt.xz * 0.00025;
+            float banks = zone_fbm2(plane * 3.0);
+            vec3 tint = mix(vec3(0.26, 0.53, 0.95), vec3(1.42, 1.52, 1.64), smoothstep(0.26, 0.72, banks));
+            sky *= mix(vec3(1.0), tint, depth_mix);
+        }
+
         vec4 clouds = textureLod(u_clouds, uv, 0.0);
         sky = sky * clouds.a + clouds.rgb;
 

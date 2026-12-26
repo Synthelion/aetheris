@@ -97,7 +97,11 @@ pub fn load_resource_pack_overrides(
 
 fn resolve_block_textures_dir(pack_dir: &Path) -> Option<PathBuf> {
     let candidates = [
-        pack_dir.join("assets").join("minecraft").join("textures").join("block"),
+        pack_dir
+            .join("assets")
+            .join("minecraft")
+            .join("textures")
+            .join("block"),
         pack_dir.join("textures").join("block"),
         pack_dir.to_path_buf(),
     ];
@@ -203,7 +207,11 @@ fn resample_to_tex_size(src: &[u8], src_w: u32, src_h: u32, kind: ResampleKind) 
                         }
                     }
                 }
-                let inv_w = if weight_sum > 0.0 { 1.0 / weight_sum } else { 1.0 };
+                let inv_w = if weight_sum > 0.0 {
+                    1.0 / weight_sum
+                } else {
+                    1.0
+                };
                 write_filtered_pixel(&mut dst, dx, dy, acc, inv_w, kind);
             }
         }
@@ -227,7 +235,15 @@ fn resample_to_tex_size(src: &[u8], src_w: u32, src_h: u32, kind: ResampleKind) 
                 let sx1 = (x0 + 1).rem_euclid(w_i) as u32;
 
                 let mut acc = [0.0_f32; 4];
-                accumulate_sample(src, src_w, sx0, sy0, (1.0 - tx) * (1.0 - ty), kind, &mut acc);
+                accumulate_sample(
+                    src,
+                    src_w,
+                    sx0,
+                    sy0,
+                    (1.0 - tx) * (1.0 - ty),
+                    kind,
+                    &mut acc,
+                );
                 accumulate_sample(src, src_w, sx1, sy0, tx * (1.0 - ty), kind, &mut acc);
                 accumulate_sample(src, src_w, sx0, sy1, (1.0 - tx) * ty, kind, &mut acc);
                 accumulate_sample(src, src_w, sx1, sy1, tx * ty, kind, &mut acc);
@@ -341,7 +357,11 @@ mod tests {
             std::process::id(),
             nonce
         ));
-        let block_dir = pack_dir.join("assets").join("minecraft").join("textures").join("block");
+        let block_dir = pack_dir
+            .join("assets")
+            .join("minecraft")
+            .join("textures")
+            .join("block");
         std::fs::create_dir_all(&block_dir).expect("create temp pack dir");
 
         let src_w = 16u32;
@@ -368,7 +388,10 @@ mod tests {
         assert_eq!(arrays.albedo_layers[1].mips[0].len(), expected_mip0_bytes);
         assert_eq!(arrays.normal_layers[1].mips[0].len(), expected_mip0_bytes);
         assert_eq!(arrays.specular_layers[1].mips[0].len(), expected_mip0_bytes);
-        assert_eq!(&arrays.albedo_layers[1].mips[0][0..4], &[140, 145, 150, 255]);
+        assert_eq!(
+            &arrays.albedo_layers[1].mips[0][0..4],
+            &[140, 145, 150, 255]
+        );
         assert_eq!(&arrays.specular_layers[1].mips[0][0..4], &[64, 12, 42, 0]);
     }
 }
