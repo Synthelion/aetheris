@@ -3967,6 +3967,11 @@ impl AetherisRenderer {
             }
         }
 
+        // UNDEFINED discards contents, not outstanding reads by earlier frames.
+        // WAR needs execution ordering only, so the source access masks stay empty.
+        let sampled_stages =
+            vk::PipelineStageFlags2::COMPUTE_SHADER | vk::PipelineStageFlags2::FRAGMENT_SHADER;
+
         // 1. Atmosphere Sky-View + Aerial Perspective LUTs
         transition_image(
             dev,
@@ -3974,7 +3979,7 @@ impl AetherisRenderer {
             sky_view_img,
             vk::ImageLayout::UNDEFINED,
             vk::ImageLayout::GENERAL,
-            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            sampled_stages,
             vk::AccessFlags2::empty(),
             vk::PipelineStageFlags2::COMPUTE_SHADER,
             vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -3985,7 +3990,7 @@ impl AetherisRenderer {
             aerial_img,
             vk::ImageLayout::UNDEFINED,
             vk::ImageLayout::GENERAL,
-            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            sampled_stages,
             vk::AccessFlags2::empty(),
             vk::PipelineStageFlags2::COMPUTE_SHADER,
             vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -4289,7 +4294,7 @@ impl AetherisRenderer {
                 gimg,
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
                 vk::AccessFlags2::empty(),
                 vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
                 vk::AccessFlags2::COLOR_ATTACHMENT_WRITE,
@@ -4443,18 +4448,14 @@ impl AetherisRenderer {
         );
 
         // 5. Build Reverse-Z Hi-Z Pyramid + Half-Res GTAO + 1/4-Res Volumetric Clouds + Froxel Fog + GI Propagate
-        let hiz_src_stage = if self.has_prev_hiz {
-            vk::PipelineStageFlags2::COMPUTE_SHADER
-        } else {
-            vk::PipelineStageFlags2::TOP_OF_PIPE
-        };
+        // Culling binds the pyramid for sampling even on the first frame.
         transition_image(
             dev,
             cmd,
             hiz_img,
             vk::ImageLayout::UNDEFINED,
             vk::ImageLayout::GENERAL,
-            hiz_src_stage,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
             vk::AccessFlags2::empty(),
             vk::PipelineStageFlags2::COMPUTE_SHADER,
             vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -4540,7 +4541,7 @@ impl AetherisRenderer {
             t.gtao_img.image,
             vk::ImageLayout::UNDEFINED,
             vk::ImageLayout::GENERAL,
-            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            vk::PipelineStageFlags2::COMPUTE_SHADER,
             vk::AccessFlags2::empty(),
             vk::PipelineStageFlags2::COMPUTE_SHADER,
             vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -4551,7 +4552,7 @@ impl AetherisRenderer {
             cur_clouds_img,
             vk::ImageLayout::UNDEFINED,
             vk::ImageLayout::GENERAL,
-            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            sampled_stages,
             vk::AccessFlags2::empty(),
             vk::PipelineStageFlags2::COMPUTE_SHADER,
             vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -4610,7 +4611,7 @@ impl AetherisRenderer {
                 froxel_img,
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::GENERAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                sampled_stages,
                 vk::AccessFlags2::empty(),
                 vk::PipelineStageFlags2::COMPUTE_SHADER,
                 vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -4645,7 +4646,7 @@ impl AetherisRenderer {
                 froxel_img,
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                sampled_stages,
                 vk::AccessFlags2::empty(),
                 vk::PipelineStageFlags2::TRANSFER,
                 vk::AccessFlags2::TRANSFER_WRITE,
@@ -4782,7 +4783,7 @@ impl AetherisRenderer {
                 gi_b_img,
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::GENERAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
                 vk::AccessFlags2::empty(),
                 vk::PipelineStageFlags2::COMPUTE_SHADER,
                 vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -4967,11 +4968,12 @@ impl AetherisRenderer {
                 .image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .load_op(vk::AttachmentLoadOp::LOAD)
                 .store_op(vk::AttachmentStoreOp::STORE)];
+            // Water samples the same read-only depth image. A STORE would race those reads.
             let water_depth_att = vk::RenderingAttachmentInfo::default()
                 .image_view(t.depth_img.view)
                 .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL)
                 .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::STORE);
+                .store_op(vk::AttachmentStoreOp::NONE);
             let water_begin = vk::RenderingInfo::default()
                 .render_area(render_area)
                 .layer_count(1)
@@ -5036,8 +5038,7 @@ impl AetherisRenderer {
                     | vk::PipelineStageFlags2::EARLY_FRAGMENT_TESTS
                     | vk::PipelineStageFlags2::LATE_FRAGMENT_TESTS,
                 vk::AccessFlags2::SHADER_SAMPLED_READ
-                    | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ
-                    | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_WRITE,
+                    | vk::AccessFlags2::DEPTH_STENCIL_ATTACHMENT_READ,
                 vk::PipelineStageFlags2::COMPUTE_SHADER,
                 vk::AccessFlags2::SHADER_SAMPLED_READ,
             );
@@ -5062,7 +5063,7 @@ impl AetherisRenderer {
             cur_taa_img,
             vk::ImageLayout::UNDEFINED,
             vk::ImageLayout::GENERAL,
-            vk::PipelineStageFlags2::TOP_OF_PIPE,
+            sampled_stages,
             vk::AccessFlags2::empty(),
             vk::PipelineStageFlags2::COMPUTE_SHADER,
             vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -5099,7 +5100,7 @@ impl AetherisRenderer {
                 t.bloom_down.image,
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::GENERAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                vk::PipelineStageFlags2::COMPUTE_SHADER,
                 vk::AccessFlags2::empty(),
                 vk::PipelineStageFlags2::COMPUTE_SHADER,
                 vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -5159,7 +5160,7 @@ impl AetherisRenderer {
                 t.bloom_up.image,
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::GENERAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                sampled_stages,
                 vk::AccessFlags2::empty(),
                 vk::PipelineStageFlags2::COMPUTE_SHADER,
                 vk::AccessFlags2::SHADER_STORAGE_WRITE,
@@ -5210,7 +5211,7 @@ impl AetherisRenderer {
                 t.bloom_up.image,
                 vk::ImageLayout::UNDEFINED,
                 vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                vk::PipelineStageFlags2::TOP_OF_PIPE,
+                sampled_stages,
                 vk::AccessFlags2::empty(),
                 vk::PipelineStageFlags2::FRAGMENT_SHADER,
                 vk::AccessFlags2::SHADER_SAMPLED_READ,
