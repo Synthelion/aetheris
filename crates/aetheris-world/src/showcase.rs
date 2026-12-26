@@ -1,12 +1,22 @@
 //! Built-in Floating Citadel showcase world and distant monoliths.
 
 use crate::world::VoxelWorld;
-use aetheris_core::BlockId;
+use aetheris_core::{BlockId, MaterialRegistry};
 
 /// Generate the built-in floating citadel showcase world with distant monoliths
 /// to exercise camera-relative coordinates, Reverse-Z depth, greedy meshing, AO,
 /// and atmospheric aerial perspective.
-pub fn generate_showcase_world() -> VoxelWorld {
+pub fn generate_showcase_world() -> (VoxelWorld, MaterialRegistry) {
+    let mut registry = MaterialRegistry::new();
+    let trunk = registry.register_mc_state("minecraft:spruce_log[axis=y]");
+    let flowers = [
+        "minecraft:poppy",
+        "minecraft:oxeye_daisy",
+        "minecraft:cornflower",
+        "minecraft:dandelion",
+        "minecraft:pink_tulip",
+    ]
+    .map(|state| registry.register_mc_state(state));
     let mut world = VoxelWorld::new();
 
     // 1. Main Floating Island Base (Y = -44 .. 0, radius ~68 at rim)
@@ -272,9 +282,9 @@ pub fn generate_showcase_world() -> VoxelWorld {
         world.fill_box([tx, 47, tz], [tx, 49, tz], BlockId::CRYSTAL_CYAN);
     }
 
-    build_gardens(&mut world);
+    build_gardens(&mut world, trunk, &flowers);
     for side in [-1, 1] {
-        build_aqueduct(&mut world, side);
+        build_aqueduct(&mut world, side, trunk, &flowers);
     }
 
     // 7. Distant Multi-Kilometer Floating Megastructure Monoliths (for Reverse-Z & Aerial Perspective!)
@@ -284,12 +294,12 @@ pub fn generate_showcase_world() -> VoxelWorld {
     build_distant_monolith(&mut world, -920, 230, -3050, 72, 280);
 
     world.compact_all();
-    world
+    (world, registry)
 }
 
-fn cypress(world: &mut VoxelWorld, x: i64, y: i64, z: i64) {
+fn cypress(world: &mut VoxelWorld, x: i64, y: i64, z: i64, trunk: BlockId) {
     let height = 10 + (x * 17 + z * 31).rem_euclid(7);
-    world.fill_box([x, y, z], [x, y + height - 2, z], BlockId::TIMBER_PLANK);
+    world.fill_box([x, y, z], [x, y + height - 2, z], trunk);
     for h in 3..=height {
         let r = ((height - h) * 3 / height).min(h - 2);
         for dx in -r..=r {
@@ -302,7 +312,16 @@ fn cypress(world: &mut VoxelWorld, x: i64, y: i64, z: i64) {
     }
 }
 
-fn build_gardens(world: &mut VoxelWorld) {
+fn plant_row(world: &mut VoxelWorld, flowers: &[BlockId], x: i64, y: i64, start: i64, end: i64) {
+    for z in start..=end {
+        if world.get_block(x, y, z).is_air() && world.get_block(x, y - 1, z) == BlockId::GRASS {
+            let group = (x.abs() + z.div_euclid(3)).rem_euclid(flowers.len() as i64);
+            world.set_block(x, y, z, flowers[group as usize]);
+        }
+    }
+}
+
+fn build_gardens(world: &mut VoxelWorld, trunk: BlockId, flowers: &[BlockId]) {
     use BlockId as B;
     for side in [-1, 1] {
         for z in [-38, 40] {
@@ -311,16 +330,20 @@ fn build_gardens(world: &mut VoxelWorld) {
                 world.fill_box([x - 4, 0, z - 7], [x + 4, 2, z + 7], B::CASTLE_BRICK);
                 world.fill_box([x - 3, 3, z - 6], [x + 3, 3, z + 6], B::GRASS);
                 for dz in [-4, 4] {
-                    cypress(world, x, 4, z + dz);
+                    cypress(world, x, 4, z + dz, trunk);
+                }
+                for dx in [-3, -2, 2, 3] {
+                    plant_row(world, flowers, x + dx, 4, z - 6, z + 6);
                 }
             }
         }
         for z in [-42, -30, -18, 18, 30, 42] {
-            cypress(world, side * 18, 1, z);
+            cypress(world, side * 18, 1, z, trunk);
             if z.abs() <= 30 {
-                cypress(world, side * 49, 1, z);
+                cypress(world, side * 49, 1, z, trunk);
             }
         }
+        plant_row(world, flowers, side * 16, 1, 25, 43);
         for z in [24, 30, 36, 42] {
             let x = side * 14;
             world.fill_box([x, 2, z], [x, 3, z], B::OBSIDIAN_TRIM);
@@ -351,7 +374,7 @@ fn build_gardens(world: &mut VoxelWorld) {
     }
 }
 
-fn build_aqueduct(world: &mut VoxelWorld, side: i64) {
+fn build_aqueduct(world: &mut VoxelWorld, side: i64, trunk: BlockId, flowers: &[BlockId]) {
     use BlockId as B;
     let cx = side * 135;
     for depth in 0..=42 {
@@ -391,7 +414,13 @@ fn build_aqueduct(world: &mut VoxelWorld, side: i64) {
     }
     for z in [-19, 19] {
         for dx in [-14, -7, 0, 7, 14] {
-            cypress(world, cx + dx, 1, z);
+            cypress(world, cx + dx, 1, z, trunk);
+        }
+        for dx in -15_i64..=15 {
+            if dx.abs() > 5 {
+                let border = z.signum() * 14;
+                plant_row(world, flowers, cx + dx, 1, border - 1, border + 1);
+            }
         }
     }
     world.fill_box([cx - 17, 0, -11], [cx + 17, 0, 11], B::CARVED_MARBLE);
@@ -487,7 +516,13 @@ mod tests {
 
     #[test]
     fn showcase_builds_compactly_within_ram_budget() {
-        let w = generate_showcase_world();
+        let (w, registry) = generate_showcase_world();
+        assert_eq!(registry.get(w.get_block(18, 1, 30)).name, "spruce_log");
+        assert_eq!(
+            registry.get(w.get_block(16, 1, 30)).shape,
+            aetheris_core::BlockShape::Cross
+        );
+        assert_eq!(w.get_block(31, 0, 10), BlockId::TIMBER_PLANK);
         let stats = w.stats();
         assert_eq!(w.get_block(135, -24, 42), BlockId::WATER);
         assert_eq!(w.get_block(-90, 0, 0), BlockId::WATER);

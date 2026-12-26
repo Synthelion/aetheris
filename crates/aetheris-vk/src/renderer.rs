@@ -7075,8 +7075,7 @@ mod tests {
     #[test]
     fn csm_caching_culling_budgeted_streaming_and_invalidation_work_end_to_end() {
         let ctx = VkContext::new_headless().expect("headless VkContext");
-        let reg = MaterialRegistry::new();
-        let world = generate_showcase_world();
+        let (world, reg) = generate_showcase_world();
         let mut stream_world = AethStreamWorld::from_voxel_world(world, reg, "Showcase_Test");
 
         let mut renderer = AetherisRenderer::new(
@@ -7315,8 +7314,7 @@ mod tests {
     #[test]
     fn sky_zone_world_loading_and_headless_rendering_transition() {
         let ctx = VkContext::new_headless().expect("headless VkContext");
-        let reg = MaterialRegistry::new();
-        let world = generate_showcase_world();
+        let (world, reg) = generate_showcase_world();
         let mut stream_world = AethStreamWorld::from_voxel_world(world, reg, "SkyZone_Test");
 
         let mut renderer = AetherisRenderer::new(

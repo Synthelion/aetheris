@@ -56,8 +56,8 @@ void main() {
     vec3 rel_pos = inst.origin_scale.xyz + vec3(x, y, z) * inst.origin_scale.w;
 
     v_rel_pos = rel_pos;
-    v_normal = NORMALS[min(normal_id, 5u)];
-    v_uv = vec2(u_tile, v_tile) * inst.origin_scale.w;
+    v_normal = normal_id >= 6u ? vec3(0.0, 1.0, 0.0) : NORMALS[min(normal_id, 5u)];
+    v_uv = vec2(u_tile, v_tile) * (normal_id >= 6u ? 1.0 : inst.origin_scale.w);
     v_ao = float(ao_bits) / 3.0;
     v_material_id = in_material_id;
     v_normal_id = normal_id;

@@ -81,6 +81,10 @@ fn main() {
         shader_dir.join("atmosphere_common.glsl").display()
     );
 
+    println!(
+        "cargo:rerun-if-changed={}",
+        shader_dir.join("block_uv.glsl").display()
+    );
     let compiler = find_glslc();
 
     for &(src_name, out_name) in SHADERS {

@@ -234,11 +234,8 @@ fn builtin_edits_path(name: &str) -> PathBuf {
 }
 
 fn showcase_world() -> AethStreamWorld {
-    AethStreamWorld::from_voxel_world(
-        generate_showcase_world(),
-        MaterialRegistry::new(),
-        "Floating_Citadel_Showcase",
-    )
+    let (world, registry) = generate_showcase_world();
+    AethStreamWorld::from_voxel_world(world, registry, "Floating_Citadel_Showcase")
 }
 
 pub(crate) fn load_stream_world(spec: &str) -> Result<AethStreamWorld, String> {

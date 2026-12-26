@@ -46,7 +46,7 @@ impl ProceduralTextureArray {
     }
 }
 
-/// Complete LabPBR texture triplet arrays (`albedo`, `_n`, `_s`) across all 16 base layers.
+/// Complete LabPBR texture triplet arrays for built-in and imported materials.
 #[derive(Clone, Debug)]
 pub struct PbrTextureArrays {
     /// `R8G8B8A8_SRGB` albedo layers.
@@ -64,7 +64,7 @@ impl Default for PbrTextureArrays {
 }
 
 impl PbrTextureArrays {
-    /// Synthesize 16 `32x32` LabPBR texture triplets (`albedo`, `_n`, `_s`) with 6 mip levels.
+    /// Synthesize 32x32 LabPBR layers with 6 mip levels.
     pub fn generate(registry: &MaterialRegistry) -> Self {
         let mut albedo_layers = Vec::with_capacity(NUM_BASE_LAYERS);
         let mut normal_layers = Vec::with_capacity(NUM_BASE_LAYERS);
@@ -90,12 +90,151 @@ impl PbrTextureArrays {
             });
         }
 
+        for (i, stem) in aetheris_core::block::extra_texture_stems().enumerate() {
+            let mut albedo = Vec::new();
+            for y in 0..TEX_SIZE {
+                for x in 0..TEX_SIZE {
+                    let pixel = if i < aetheris_core::block::PLANTS.len() {
+                        plant_pixel(&stem, (x / 2) as i32, (y / 2) as i32)
+                    } else {
+                        wood_pixel(&stem, x, y)
+                    };
+                    albedo.extend_from_slice(&pixel);
+                }
+            }
+            let pixels = (TEX_SIZE * TEX_SIZE) as usize;
+            albedo_layers.push(TextureLayer {
+                mips: build_mip_chain_srgb(albedo),
+            });
+            normal_layers.push(TextureLayer {
+                mips: build_mip_chain_normal([128, 128, 255, 128].repeat(pixels)),
+            });
+            specular_layers.push(TextureLayer {
+                mips: build_mip_chain_linear([0, 10, 0, 255].repeat(pixels)),
+            });
+        }
         Self {
             albedo_layers,
             normal_layers,
             specular_layers,
         }
     }
+}
+
+fn wood_pixel(stem: &str, x: u32, y: u32) -> [u8; 4] {
+    let end = stem.ends_with("_top");
+    let smooth = stem.starts_with("stripped_");
+    let species = stem.trim_start_matches("stripped_");
+    let (bark, heart) = match species.split_once("_log").map_or(species, |(s, _)| s) {
+        "birch" => ([221, 217, 198], [222, 203, 146]),
+        "spruce" => ([71, 48, 33], [158, 115, 73]),
+        "dark_oak" => ([61, 42, 29], [111, 75, 46]),
+        "jungle" => ([94, 83, 47], [190, 140, 87]),
+        "acacia" => ([110, 103, 92], [196, 100, 54]),
+        "cherry" => ([62, 39, 50], [226, 166, 155]),
+        "mangrove" => ([82, 68, 53], [159, 72, 61]),
+        "pale_oak" => ([99, 93, 91], [220, 214, 209]),
+        s if s.starts_with("crimson_") => ([87, 22, 47], [150, 54, 76]),
+        s if s.starts_with("warped_") => ([35, 77, 78], [53, 146, 134]),
+        _ => ([107, 82, 50], [190, 152, 95]),
+    };
+    let grain = hash2d(x / 2, y / 9, 73);
+    let noise = hash2d(x, y, 59);
+    let radius = (x as f32 - 15.5).hypot(y as f32 - 15.5);
+    let (rgb, scale) = if end && (radius < 14.0 || smooth) {
+        let ring = (radius * 1.65 + noise * 0.8).cos();
+        (heart, 0.93 + ring * 0.14 + noise * 0.07)
+    } else if smooth {
+        (heart, 0.85 + grain * 0.17 + noise * 0.1)
+    } else if species.starts_with("birch_") {
+        (
+            bark,
+            if hash2d(x / 8, y, 15) > 0.88 {
+                0.24
+            } else {
+                0.88 + noise * 0.12
+            },
+        )
+    } else {
+        (
+            bark,
+            0.54 + grain * 0.55 + noise * 0.19 + hash2d(x, 0, 9) * 0.22,
+        )
+    };
+    let [r, g, b] = rgb.map(|c| (c as f32 * scale) as u8);
+    [r, g, b, 255]
+}
+
+fn plant_pixel(stem: &str, x: i32, y: i32) -> [u8; 4] {
+    let name = stem.trim_end_matches("_bottom").trim_end_matches("_top");
+    let bottom = stem.ends_with("_bottom");
+    let top = stem.ends_with("_top");
+    let dx = x - 8;
+    let green = if dx < 0 {
+        [69, 143, 45, 255]
+    } else {
+        [124, 183, 58, 255]
+    };
+    if matches!(name, "short_grass" | "tall_grass" | "fern" | "large_fern") {
+        let h = 15 - y;
+        for blade in -3_i32..=3 {
+            if (bottom || h < 8 + (blade * 5).rem_euclid(8))
+                && (dx - blade * (10 + h) / 12).abs() <= i32::from(h < 5)
+            {
+                return green;
+            }
+        }
+    } else {
+        let color = match name {
+            "poppy" | "rose_bush" | "red_tulip" => [242, 44, 43],
+            "dandelion" | "sunflower" | "wildflowers" => [255, 202, 25],
+            "blue_orchid" => [59, 204, 255],
+            "cornflower" => [68, 113, 246],
+            "peony" | "pink_tulip" | "pink_petals" => [255, 149, 188],
+            "lilac" | "allium" | "pitcher_plant" => [202, 113, 231],
+            "orange_tulip" | "torchflower" | "open_eyeblossom" => [255, 124, 27],
+            "wither_rose" | "closed_eyeblossom" => [86, 61, 83],
+            _ => [250, 247, 233],
+        };
+        let dy = y - if top { 6 } else { 5 };
+        let r2 = dx * dx + dy * dy;
+        let tulip = name.ends_with("_tulip");
+        let petal = if tulip {
+            dx.abs() <= 3
+                && dy.abs() <= 3
+                && !(dy == -3 && dx.abs() == 1)
+                && !(dy == 3 && dx.abs() > 1)
+        } else {
+            let radius = if name == "sunflower" { 6 } else { 4 };
+            r2 <= radius * radius
+                && (dx.abs() <= 1 || dy.abs() <= 1 || (dx.abs() - dy.abs()).abs() <= 1)
+        };
+        if !bottom && petal {
+            if !tulip && r2 <= if name == "sunflower" { 9 } else { 2 } {
+                return if matches!(name, "poppy" | "sunflower") {
+                    [93, 50, 21, 255]
+                } else {
+                    [255, 172, 26, 255]
+                };
+            }
+            let [r, g, b] = color.map(|c| {
+                if dy > 0 {
+                    (c as f32 * 0.8) as u8
+                } else {
+                    c as u8
+                }
+            });
+            return [r, g, b, 255];
+        }
+        if (bottom || dy >= 0)
+            && ((-1..=0).contains(&dx)
+                || ((y + dx.abs() - 14).abs() <= 1 && dx.abs() <= 5)
+                || (bottom && (y + dx.abs() - 7).abs() <= 1 && dx.abs() <= 4))
+        {
+            return green;
+        }
+    }
+    [0; 4]
 }
 
 #[inline]

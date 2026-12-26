@@ -52,6 +52,8 @@ void main() {
         gl_ClipDistance[1] = 1.0;
     }
 
+    // The depth-only pass cannot alpha-test plant cards. Avoid solid rectangular shadows.
+    if (((in_pos_z_norm_ao >> 16u) & 7u) >= 6u) gl_ClipDistance[0] = -1.0;
     uint cascade = min(push.cascade_idx, 3u);
     gl_Position = csm.light_view_proj[cascade] * vec4(rel_pos, 1.0);
 }

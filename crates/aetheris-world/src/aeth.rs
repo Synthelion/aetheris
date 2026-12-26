@@ -895,6 +895,7 @@ mod json_io {
                     let _ = write!(s, "{{\"PaneOrBar\":{{\"mask\":{mask}}}}}");
                 }
                 BlockShape::SmallDeco => s.push_str("\"SmallDeco\""),
+                BlockShape::Cross => s.push_str("\"Cross\""),
             }
             s.push_str(", \"salience\": ");
             push_f32(&mut s, m.salience);
@@ -994,6 +995,7 @@ mod json_io {
             return match s {
                 "FullCube" => Ok(BlockShape::FullCube),
                 "SmallDeco" => Ok(BlockShape::SmallDeco),
+                "Cross" => Ok(BlockShape::Cross),
                 other => Err(format!("unknown BlockShape '{other}'")),
             };
         }
@@ -1066,6 +1068,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_palette_recovers_plant_and_log_surfaces() {
+        let mut reg = MaterialRegistry::new();
+        let flower = reg.register_mc_state("minecraft:blue_orchid");
+        let log = reg.register_mc_state("minecraft:oak_log[axis=x]");
+        let mut pal = reg.to_manifest();
+        pal.entries[flower.0 as usize].shape = aetheris_core::BlockShape::FullCube;
+        pal.entries[log.0 as usize].tex_side = 7;
+        let reg = MaterialRegistry::from_manifest(pal);
+        assert_eq!(reg.get(flower).shape, aetheris_core::BlockShape::Cross);
+        assert!(!reg.get(flower).is_opaque);
+        assert_ne!(reg.get(log).tex_side, 7);
+        assert_ne!(reg.get(log).tex_side, reg.get(log).tex_top);
+        assert_eq!(reg.to_gpu_table()[log.0 as usize].tex_and_flags[3] & 48, 16);
+    }
+
+    #[test]
     fn json_manifest_and_palette_roundtrip() {
         let manifest = AethManifest {
             name: "Citadel\"Test".into(),
@@ -1086,6 +1104,8 @@ mod tests {
         reg.register_mc_state("minecraft:cobblestone_wall[east=tall,north=none,up=true]");
         reg.register_mc_state("minecraft:iron_bars[north=true,south=true]");
         reg.register_mc_state("minecraft:lantern[hanging=true]");
+        reg.register_mc_state("minecraft:poppy");
+        reg.register_mc_state("minecraft:birch_log[axis=z]");
 
         let pal = reg.to_manifest();
         let pal_json = json_io::format_palette(&pal);

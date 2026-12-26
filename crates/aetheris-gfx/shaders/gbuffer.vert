@@ -94,6 +94,7 @@ void main() {
     if ((mat_flags & 4u) != 0u && inst.origin_scale.w <= 1.01) {
         float cam_dist = length(rel_pos);
         float wind_fade = 1.0 - smoothstep(80.0, 130.0, cam_dist);
+        if (normal_id >= 6u) wind_fade *= 1.0 - v_tile;
         if (wind_fade > 0.001) {
             vec3 wpos = frame.cam_world_pos_alt.xyz + rel_pos;
             float t_now = frame.screen_time_jitter.z;
@@ -104,8 +105,8 @@ void main() {
 
     v_rel_pos = rel_pos;
     v_prev_rel_pos = prev_rel_pos;
-    v_normal = NORMALS[min(normal_id, 5u)];
-    v_uv = vec2(u_tile, v_tile) * inst.origin_scale.w;
+    v_normal = normal_id >= 6u ? vec3(0.0, 1.0, 0.0) : NORMALS[min(normal_id, 5u)];
+    v_uv = vec2(u_tile, v_tile) * (normal_id >= 6u ? 1.0 : inst.origin_scale.w);
     v_ao = float(ao_bits) / 3.0;
     v_material_id = in_material_id;
     v_normal_id = min(normal_id, 5u);

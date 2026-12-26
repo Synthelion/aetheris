@@ -36,7 +36,7 @@ enum ResampleKind {
 }
 
 /// Scans a Minecraft resource pack directory for `block/<stem>.png`, `<stem>_n.png`, and `<stem>_s.png`
-/// overrides on layers `1..=15`, resamples to `32x32`, rebuilds mip chains, and returns the count of
+/// overrides, resamples to `32x32`, rebuilds mip chains, and returns the count of
 /// overridden texture maps.
 pub fn load_resource_pack_overrides(
     pack_dir: &Path,
@@ -54,7 +54,14 @@ pub fn load_resource_pack_overrides(
     };
 
     let mut overridden = 0usize;
-    for &(layer_idx, stem) in &LAYER_TEXTURE_STEMS {
+    let extra = aetheris_core::block::extra_texture_stems()
+        .enumerate()
+        .map(|(i, name)| (aetheris_core::block::PLANT_START + i, name));
+    for (layer_idx, stem) in LAYER_TEXTURE_STEMS
+        .iter()
+        .map(|&(i, s)| (i, s.to_owned()))
+        .chain(extra)
+    {
         if layer_idx >= arrays.albedo_layers.len()
             || layer_idx >= arrays.normal_layers.len()
             || layer_idx >= arrays.specular_layers.len()

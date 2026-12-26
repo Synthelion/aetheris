@@ -57,6 +57,7 @@ pub enum BlockShape {
         mask: u8,
     },
     SmallDeco,
+    Cross,
 }
 
 /// Procedural texture synthesis pattern for a material layer (`0..15`).
@@ -107,7 +108,7 @@ pub struct MaterialGpu {
     pub base_color_roughness: [f32; 4],
     pub emissive_metallic: [f32; 4],
     /// `(tex_top, tex_side, tex_bottom, flags)` where `bit 0 = is_water`, `bit 1 = is_glass`,
-    /// `bit 2 = is_foliage`.
+    /// `bit 2 = foliage`, `bit 3 = cutout`, `bits 4..5 = log axis (0:Y, 1:X, 2:Z)`.
     pub tex_and_flags: [u32; 4],
 }
 
@@ -439,9 +440,11 @@ impl MaterialRegistry {
         reg
     }
 
-    pub fn from_manifest(manifest: PaletteManifest) -> Self {
+    pub fn from_manifest(mut manifest: PaletteManifest) -> Self {
         let mut mc_index = AHashMap::with_capacity(manifest.entries.len());
-        for entry in &manifest.entries {
+        for entry in &mut manifest.entries {
+            // Old archives persisted the plank and foliage fallbacks. Keep their block IDs.
+            apply_mc_surface(entry);
             mc_index.insert(entry.mc_state.clone(), entry.id);
         }
         mc_index.insert("minecraft:air".to_string(), BlockId::AIR);
@@ -500,7 +503,7 @@ impl MaterialRegistry {
         ) = classify_mc_material(short_name, &props, shape);
 
         let id = BlockId(self.materials.len() as u16);
-        self.materials.push(MaterialDef {
+        let mut material = MaterialDef {
             id,
             name: short_name.to_string(),
             mc_state: mc_state.to_string(),
@@ -516,7 +519,9 @@ impl MaterialRegistry {
             shape,
             salience,
             pattern_kind,
-        });
+        };
+        apply_mc_surface(&mut material);
+        self.materials.push(material);
         self.mc_index.insert(mc_state.to_string(), id);
         id
     }
@@ -581,6 +586,20 @@ impl MaterialRegistry {
                 {
                     flags |= 4;
                 }
+                if m.shape == BlockShape::Cross {
+                    flags |= 4 | 8;
+                }
+                if log_stem(&m.name).is_some() {
+                    flags |= match m.mc_state.split_once('[').and_then(|(_, p)| {
+                        p.trim_end_matches(']')
+                            .split(',')
+                            .find_map(|s| s.strip_prefix("axis="))
+                    }) {
+                        Some("x") => 16,
+                        Some("z") => 32,
+                        _ => 0,
+                    };
+                }
                 MaterialGpu {
                     base_color_roughness: [
                         m.base_color[0],
@@ -598,6 +617,118 @@ impl MaterialRegistry {
                 }
             })
             .collect()
+    }
+}
+
+pub const PLANTS: &[&str] = &[
+    "poppy",
+    "dandelion",
+    "blue_orchid",
+    "allium",
+    "azure_bluet",
+    "red_tulip",
+    "orange_tulip",
+    "white_tulip",
+    "pink_tulip",
+    "oxeye_daisy",
+    "cornflower",
+    "lily_of_the_valley",
+    "wither_rose",
+    "torchflower",
+    "open_eyeblossom",
+    "closed_eyeblossom",
+    "pink_petals",
+    "wildflowers",
+    "short_grass",
+    "fern",
+    "rose_bush_bottom",
+    "rose_bush_top",
+    "peony_bottom",
+    "peony_top",
+    "lilac_bottom",
+    "lilac_top",
+    "sunflower_bottom",
+    "sunflower_top",
+    "tall_grass_bottom",
+    "tall_grass_top",
+    "large_fern_bottom",
+    "large_fern_top",
+    "pitcher_plant_bottom",
+    "pitcher_plant_top",
+];
+pub const LOGS: &[&str] = &[
+    "oak_log",
+    "spruce_log",
+    "birch_log",
+    "jungle_log",
+    "acacia_log",
+    "dark_oak_log",
+    "mangrove_log",
+    "cherry_log",
+    "pale_oak_log",
+    "crimson_stem",
+    "warped_stem",
+];
+pub const PLANT_START: usize = 16;
+pub const LOG_START: usize = PLANT_START + PLANTS.len();
+
+pub fn extra_texture_stems() -> impl Iterator<Item = String> {
+    PLANTS
+        .iter()
+        .map(|s| s.to_string())
+        .chain(LOGS.iter().flat_map(|stem| {
+            [
+                stem.to_string(),
+                format!("{stem}_top"),
+                format!("stripped_{stem}"),
+                format!("stripped_{stem}_top"),
+            ]
+        }))
+}
+
+fn log_stem(name: &str) -> Option<(usize, bool, bool)> {
+    let bare = name.strip_prefix("stripped_").unwrap_or(name);
+    let (species, kind) = bare.rsplit_once('_')?;
+    if !matches!(kind, "wood" | "log" | "stem" | "hyphae") {
+        return None;
+    }
+    let idx = LOGS
+        .iter()
+        .position(|s| s.rsplit_once('_').unwrap().0 == species)?;
+    Some((idx, bare != name, matches!(kind, "wood" | "hyphae")))
+}
+
+fn apply_mc_surface(m: &mut MaterialDef) {
+    let (state, props) = m.mc_state.split_once('[').unwrap_or((&m.mc_state, ""));
+    let name = state.strip_prefix("minecraft:").unwrap_or(state);
+    if let Some((idx, stripped, bark_only)) = log_stem(name) {
+        m.tex_side = (LOG_START + idx * 4 + usize::from(stripped) * 2) as u16;
+        m.tex_top = m.tex_side + u16::from(!bark_only);
+        m.tex_bottom = m.tex_top;
+        m.base_color = [1.; 3];
+        return;
+    }
+    let name = if name == "grass" { "short_grass" } else { name };
+    let part = if props
+        .trim_end_matches(']')
+        .split(',')
+        .any(|p| p == "half=upper")
+    {
+        "_top"
+    } else {
+        "_bottom"
+    };
+    if let Some(index) = PLANTS
+        .iter()
+        .position(|&s| s == name || s.strip_suffix(part) == Some(name))
+    {
+        m.shape = BlockShape::Cross;
+        m.is_opaque = false;
+        m.base_color = [1.; 3];
+        m.tex_side = (PLANT_START + index) as u16;
+        m.tex_top = m.tex_side;
+        m.tex_bottom = m.tex_side;
+        m.pattern_kind = TexturePattern::FoliageLeaf;
     }
 }
 

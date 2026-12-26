@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "block_uv.glsl"
 
 layout(location = 0) in vec3 v_rel_pos;
 layout(location = 1) in vec3 v_prev_rel_pos;
@@ -86,15 +88,10 @@ void main() {
     MaterialGpu mat = mat_buf.materials[v_material_id];
     uint flags = mat.tex_and_flags.w;
 
-    uint tex_layer = mat.tex_and_flags.y; // side
-    if (v_normal_id == 2u) {
-        tex_layer = mat.tex_and_flags.x; // +Y top
-    } else if (v_normal_id == 3u) {
-        tex_layer = mat.tex_and_flags.z; // -Y bottom
-    }
-
-    vec3 tex_coords = vec3(v_uv, float(tex_layer));
-    vec3 albedo_tex = pow(max(texture(u_albedo_tex, tex_coords).rgb, vec3(1e-4)), vec3(1.08));
+    vec3 tex_coords = block_uv(mat.tex_and_flags, v_normal_id, v_uv);
+    vec4 texel = texture(u_albedo_tex, tex_coords);
+    if ((flags & 8u) != 0u && texel.a < 0.35) discard;
+    vec3 albedo_tex = pow(max(texel.rgb, vec3(1e-4)), vec3(1.08));
     vec4 norm_tex = texture(u_normal_tex, tex_coords);
     vec4 spec_tex = texture(u_spec_tex, tex_coords);
 

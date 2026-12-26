@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "atmosphere_common.glsl"
+#include "block_uv.glsl"
 
 layout(location = 0) in vec3 v_rel_pos;
 layout(location = 1) in vec3 v_normal;
@@ -70,14 +71,9 @@ void main() {
     uint flags = mat.tex_and_flags.w;
     bool is_water = (flags & 1u) != 0u;
 
-    uint tex_layer = mat.tex_and_flags.y; // side
-    if (v_normal_id == 2u) {
-        tex_layer = mat.tex_and_flags.x; // +Y top
-    } else if (v_normal_id == 3u) {
-        tex_layer = mat.tex_and_flags.z; // -Y bottom
-    }
-
-    vec3 tex_sample = texture(u_textures, vec3(v_uv, float(tex_layer))).rgb;
+    vec4 texel = texture(u_textures, block_uv(mat.tex_and_flags, v_normal_id, v_uv));
+    if ((flags & 8u) != 0u && texel.a < 0.35) discard;
+    vec3 tex_sample = texel.rgb;
     vec3 albedo = mat.base_color_roughness.rgb * tex_sample;
     float roughness = clamp(mat.base_color_roughness.w, 0.05, 1.0);
     float metallic = clamp(mat.emissive_metallic.w, 0.0, 1.0);

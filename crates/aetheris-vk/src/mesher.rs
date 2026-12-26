@@ -28,7 +28,7 @@ impl VoxelVertex {
         material_id: u32,
     ) -> Self {
         debug_assert!(pos_q16[0] <= 512 && pos_q16[1] <= 512 && pos_q16[2] <= 512);
-        debug_assert!(normal_id < 6 && ao <= 3);
+        debug_assert!(normal_id < 8 && ao <= 3);
         let pos_xy = (pos_q16[0] as u32) | ((pos_q16[1] as u32) << 16);
         let pos_z_norm_ao = (pos_q16[2] as u32) | ((normal_id & 7) << 16) | ((ao & 3) << 19);
         let packed_uv = (uv_q16[0] as u32) | ((uv_q16[1] as u32) << 16);
@@ -515,6 +515,24 @@ fn emit_non_cubic_shape(
                 );
             }
         }
+        BlockShape::Cross => {
+            let [x, y, z] = voxel_origin_q16;
+            // Normal IDs 6 and 7 identify the two diagonals, not cube faces.
+            for (id, a, b) in [(6, 1, 15), (7, 15, 1)] {
+                let base = builder.vertices.len() as u32;
+                for (p, uv) in [
+                    ([x + 1, y, z + a], [0, 16]),
+                    ([x + 15, y, z + b], [16, 16]),
+                    ([x + 15, y + 16, z + b], [16, 0]),
+                    ([x + 1, y + 16, z + a], [0, 0]),
+                ] {
+                    builder.push_vertex(p, id, 3, uv, material_id);
+                }
+                for i in [0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0] {
+                    builder.indices.push(base + i);
+                }
+            }
+        }
         BlockShape::SmallDeco => {
             emit_box_q16(
                 builder,
@@ -918,6 +936,20 @@ mod tests {
         assert_eq!(mesh_unculled.indices.len(), 36);
         assert_eq!(mesh_culled.indices.len(), 30);
         assert_ccw_winding(&mesh_culled);
+    }
+
+    #[test]
+    fn flowers_emit_two_double_sided_diagonals() {
+        let mut reg = MaterialRegistry::new();
+        let id = reg.register_mc_state("minecraft:poppy");
+        let mut world = VoxelWorld::new();
+        world.set_block(1, 1, 1, id);
+        let mesh = mesh_brick(&world, BrickCoord::new(0, 0, 0), &reg);
+        assert_eq!(mesh.vertices.len(), 8);
+        assert_eq!(mesh.indices.len(), 24);
+        for (i, v) in mesh.vertices.iter().enumerate() {
+            assert_eq!((v.pos_z_norm_ao >> 16) & 7, 6 + (i / 4) as u32);
+        }
     }
 
     #[test]
